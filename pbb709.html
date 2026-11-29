@@ -106,7 +106,7 @@
             <option value="4" selected>4</option>
             <option value="6">6</option>
           </select>
-          <span class="hint">可选 1、2、4、6；设备发热或页面变卡时请调低。</span>
+          <span class="hint">首次按设备处理器数量推荐并发数（最多 6）；设备发热或页面变卡时请调低。</span>
         </label>
       </div>
       <p class="hint">变量部分按字符集顺序展开，最后一位最先变化。停止后再点“继续跑号”会从断点接着测；修改参数后会开始新任务。单个名字（含前后缀）最多 252 个 UTF-8 字节。</p>
@@ -178,9 +178,16 @@
   const progressBar = document.querySelector("#progress");
   const families = ["qp", "qd", "pp", "pd", "cqd"];
   const maxStoredResults = 100000;
-  const chunkSize = 4096n;
+  const chunkSize = 16384n;
   let currentTask = null;
   let timer = null;
+  const logicalProcessors = Number(navigator.hardwareConcurrency);
+  const recommendedWorkers = Number.isSafeInteger(logicalProcessors) && logicalProcessors > 0
+    ? Math.min(6, logicalProcessors)
+    : 4;
+  form.elements.workers.value = String(
+    [1, 2, 4, 6].find(count => count >= recommendedWorkers) || 6
+  );
 
   function displayElapsed(task) {
     const elapsed = task.elapsedSeconds +

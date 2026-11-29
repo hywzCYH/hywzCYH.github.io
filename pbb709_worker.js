@@ -3,6 +3,7 @@
 let modulePromise;
 let scorer = null;
 let stopRequested = false;
+const progressBatchSize = 4096;
 
 async function loadScorer() {
   if (!modulePromise) {
@@ -38,6 +39,10 @@ async function initialize(config) {
 
   module.HEAPU8.set(teamBytes, teamPointer);
   module.HEAPU8[teamPointer + teamBytes.length] = 0;
+  const variableStart = prefixBytes.length;
+  module.HEAPU8.set(prefixBytes, namePointer);
+  module.HEAPU8.set(suffixBytes, namePointer + variableStart + width * config.length);
+  module.HEAPU8[namePointer + nameLength] = 0;
   if (module._pbb_init(teamPointer) !== 1)
     throw new Error("原生评分核心初始化失败。");
   module.HEAP32.set(config.thresholds, thresholdsPointer >> 2);
@@ -48,8 +53,7 @@ async function initialize(config) {
     chars,
     charBytes,
     width,
-    prefixBytes,
-    suffixBytes,
+    variableStart,
     nameLength,
     teamPointer,
     namePointer,
@@ -79,15 +83,14 @@ function incrementDigits(digits, base) {
 async function executeJob(job) {
   const state = scorer;
   const {module, config, chars, charBytes, width} = state;
-  const nameBytes = new Uint8Array(state.nameLength);
-  nameBytes.set(state.prefixBytes);
-  const variableStart = state.prefixBytes.length;
-  const suffixStart = variableStart + width * config.length;
-  nameBytes.set(state.suffixBytes, suffixStart);
-
-  let cursor = BigInt(job.start);
+  const jobStart = BigInt(job.start);
   const end = BigInt(job.end);
-  let digits = decodeIndex(cursor, chars.length, config.length);
+  const variablePointer = state.namePointer + state.variableStart;
+  const jobLength = Number(end - jobStart);
+  if (!Number.isSafeInteger(jobLength) || jobLength < 1)
+    throw new Error("Worker 收到无效的候选范围。");
+  let processed = 0;
+  const digits = decodeIndex(jobStart, chars.length, config.length);
   let batchProcessed = 0;
   const batchCounts = [0, 0, 0, 0, 0];
   let batchMatches = [];
@@ -101,49 +104,52 @@ async function executeJob(job) {
       processed: batchProcessed,
       counts: batchCounts,
       matches: batchMatches,
-      nextIndex: cursor.toString()
+      nextIndex: (jobStart + BigInt(processed)).toString()
     });
     batchProcessed = 0;
     batchCounts.fill(0);
     batchMatches = [];
   };
 
-  while (cursor < end && !stopRequested) {
-    for (let pos = 0; pos < digits.length; pos += 1)
-      nameBytes.set(charBytes[digits[pos]], variableStart + pos * width);
+  while (processed < jobLength && !stopRequested) {
+    for (let pos = 0; pos < digits.length; pos += 1) {
+      const bytes = charBytes[digits[pos]];
+      const offset = variablePointer + pos * width;
+      for (let byte = 0; byte < width; byte += 1)
+        module.HEAPU8[offset + byte] = bytes[byte];
+    }
 
-    module.HEAPU8.set(nameBytes, state.namePointer);
-    module.HEAPU8[state.namePointer + nameBytes.length] = 0;
     const outcome = module._pbb_score(
       state.namePointer,
-      nameBytes.length,
+      state.nameLength,
       config.familyMask,
       state.thresholdsPointer,
       state.scoresPointer
     );
     if (outcome < 0) throw new Error("原生评分核心拒绝候选名字。");
 
-    const values = [];
+    const matched = (outcome & 2) !== 0;
+    const values = matched ? [] : null;
     for (let family = 0; family < 5; family += 1) {
       if ((config.familyMask & (1 << family)) === 0) continue;
       const score = module.HEAP32[(state.scoresPointer >> 2) + family];
-      values.push(score);
+      if (matched) values.push(score);
       if ((outcome & 1) !== 0 && score >= config.thresholds[family])
         batchCounts[family] += 1;
     }
 
-    if ((outcome & 2) !== 0) {
+    if (matched) {
       let candidate = config.prefix;
       for (const digit of digits) candidate += chars[digit];
       candidate += config.suffix;
       batchMatches.push(`${candidate}@${config.team} ${values.join(" ")}`);
     }
 
-    cursor += 1n;
+    processed += 1;
     batchProcessed += 1;
-    if (cursor < end) incrementDigits(digits, chars.length);
+    if (processed < jobLength) incrementDigits(digits, chars.length);
 
-    if (batchProcessed >= 1024) {
+    if (batchProcessed >= progressBatchSize) {
       postProgress();
       await new Promise(resolve => setTimeout(resolve, 0));
     }
@@ -153,7 +159,7 @@ async function executeJob(job) {
   self.postMessage({
     type: stopRequested ? "job-paused" : "job-complete",
     jobId: job.id,
-    nextIndex: cursor.toString(),
+    nextIndex: (jobStart + BigInt(processed)).toString(),
     end: end.toString()
   });
 }
