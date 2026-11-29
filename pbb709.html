@@ -30,20 +30,23 @@
     }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
     label { display: flex; flex-direction: column; gap: 5px; font-weight: 600; }
-    input[type="text"], input[type="number"] {
+    input[type="text"], input[type="number"], select {
       width: 100%; min-height: 44px; padding: 9px 10px;
       border: 1px solid #3a4859; border-radius: 7px;
       background: #0e141b; color: inherit; font: inherit; font-size: 16px;
     }
     .hint { font-size: .88rem; font-weight: 400; }
-    .families { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 9px; }
+    .families { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 9px; }
     .family {
-      display: grid; grid-template-columns: 24px 1fr; align-items: start; gap: 8px;
+      min-width: 0; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: start; gap: 8px;
       padding: 10px; border: 1px solid #303d4b; border-radius: 8px;
     }
-    .family input { width: 20px; height: 20px; margin: 4px 0 0; accent-color: #5da9ff; }
-    .family-body { display: grid; gap: 5px; }
+    .family > input[type="checkbox"] { width: 24px; height: 24px; margin: 4px 0 0; accent-color: #5da9ff; }
+    .family-body { min-width: 0; display: grid; gap: 8px; }
+    .family-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
     .family-body strong { text-transform: uppercase; }
+    .family-count { color: #aab8c7; font-size: .76rem; font-weight: 400; white-space: nowrap; }
+    .family-body input[type="number"] { min-width: 0; min-height: 48px; padding: 8px 10px; font-size: 18px; }
     .actions { display: flex; gap: 9px; flex-wrap: wrap; }
     button {
       min-height: 44px; border: 0; border-radius: 7px; padding: 9px 16px;
@@ -96,30 +99,39 @@
         <label>候选数量
           <input name="count" type="text" inputmode="numeric" pattern="[0-9]+" value="10000" required>
         </label>
+        <label>并行 Worker 数
+          <select name="workers">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="4" selected>4</option>
+            <option value="6">6</option>
+          </select>
+          <span class="hint">可选 1、2、4、6；设备发热或页面变卡时请调低。</span>
+        </label>
       </div>
-      <p class="hint">变量部分按字符集顺序展开，最后一位最先变化。单个名字（含前后缀）最多 252 个 UTF-8 字节。</p>
+      <p class="hint">变量部分按字符集顺序展开，最后一位最先变化。停止后再点“继续跑号”会从断点接着测；修改参数后会开始新任务。单个名字（含前后缀）最多 252 个 UTF-8 字节。</p>
     </section>
 
     <section>
       <h2>评分族与阈值</h2>
       <div class="families">
         <label class="family"><input name="use_pd" type="checkbox" checked>
-          <span class="family-body"><strong>PD</strong><input name="min_pd" type="number" value="8800" aria-label="PD 阈值"></span>
+          <span class="family-body"><span class="family-heading"><strong>PD</strong><span class="family-count">达标 <b id="count-pd">0</b></span></span><input name="min_pd" type="number" value="8800" aria-label="PD 阈值"></span>
         </label>
         <label class="family"><input name="use_pp" type="checkbox" checked>
-          <span class="family-body"><strong>PP</strong><input name="min_pp" type="number" value="8000" aria-label="PP 阈值"></span>
+          <span class="family-body"><span class="family-heading"><strong>PP</strong><span class="family-count">达标 <b id="count-pp">0</b></span></span><input name="min_pp" type="number" value="8000" aria-label="PP 阈值"></span>
         </label>
         <label class="family"><input name="use_qd" type="checkbox" checked>
-          <span class="family-body"><strong>QD</strong><input name="min_qd" type="number" value="6200" aria-label="QD 阈值"></span>
+          <span class="family-body"><span class="family-heading"><strong>QD</strong><span class="family-count">达标 <b id="count-qd">0</b></span></span><input name="min_qd" type="number" value="6200" aria-label="QD 阈值"></span>
         </label>
         <label class="family"><input name="use_qp" type="checkbox" checked>
-          <span class="family-body"><strong>QP</strong><input name="min_qp" type="number" value="5400" aria-label="QP 阈值"></span>
+          <span class="family-body"><span class="family-heading"><strong>QP</strong><span class="family-count">达标 <b id="count-qp">0</b></span></span><input name="min_qp" type="number" value="5400" aria-label="QP 阈值"></span>
         </label>
         <label class="family"><input name="use_cqd" type="checkbox" checked>
-          <span class="family-body"><strong>CQD</strong><input name="min_cqd" type="number" value="4000" aria-label="CQD 阈值"></span>
+          <span class="family-body"><span class="family-heading"><strong>CQD</strong><span class="family-count">达标 <b id="count-cqd">0</b></span></span><input name="min_cqd" type="number" value="4000" aria-label="CQD 阈值"></span>
         </label>
       </div>
-      <p class="hint">多个正阈值按“任一族达标即保留”处理；正阈值会自动启用该族。分数列按 QP、QD、PP、PD、CQD 顺序显示。</p>
+      <p class="hint">命中结果仍按“任一所选族达标”筛选；各族达标数独立计数，因此相同名字可计入多个族。正阈值会自动启用该族。分数列按 QP、QD、PP、PD、CQD 顺序显示。</p>
     </section>
 
     <section>
@@ -132,6 +144,7 @@
       <div class="stats">
         <div class="stat"><strong id="elapsed">00:00:00</strong><span>已用时间</span></div>
         <div class="stat"><strong id="processed">0</strong><span>已检测候选</span></div>
+        <div class="stat"><strong id="speed">0</strong><span>实时速度（完成后显示平均）</span></div>
         <div class="stat"><strong id="found">0</strong><span>命中结果</span></div>
       </div>
       <progress id="progress" max="100" value="0"></progress>
@@ -140,7 +153,7 @@
   </form>
 
   <section class="notice">
-    iPad 版本在 Safari 的 Web Worker 中运行原生 WebAssembly 评分核心，不需要安装 App 或启动电脑服务。
+    iPad 版本在 Safari 的多个 Web Worker 中并行运行原生 WebAssembly 评分核心，不需要安装 App 或启动电脑服务。
     浏览器内最多暂存 100,000 条结果供下载；更多命中仍会继续计数和显示最新结果，但不会全部保存在页面内存中。
     处理速度取决于 iPad 型号与候选范围。
   </section>
@@ -165,60 +178,90 @@
   const progressBar = document.querySelector("#progress");
   const families = ["qp", "qd", "pp", "pd", "cqd"];
   const maxStoredResults = 100000;
-  let worker = null;
+  const chunkSize = 4096n;
+  let currentTask = null;
   let timer = null;
-  let startedAt = 0;
-  let elapsedSeconds = 0;
-  let processed = 0n;
-  let total = 0n;
-  let matches = 0;
-  let savedResults = [];
-  let visibleResults = [];
-  let truncated = false;
 
-  function showElapsed() {
-    const seconds = Math.floor(elapsedSeconds + (worker ? (performance.now() - startedAt) / 1000 : 0));
+  function displayElapsed(task) {
+    const elapsed = task.elapsedSeconds +
+      (task.running ? (performance.now() - task.startedAt) / 1000 : 0);
+    const seconds = Math.floor(elapsed);
     const h = String(Math.floor(seconds / 3600)).padStart(2, "0");
     const m = String(Math.floor(seconds % 3600 / 60)).padStart(2, "0");
     const s = String(seconds % 60).padStart(2, "0");
     document.querySelector("#elapsed").textContent = `${h}:${m}:${s}`;
   }
 
-  function setRunning(running) {
-    startButton.disabled = running;
-    stopButton.disabled = !running;
-    downloadButton.disabled = savedResults.length === 0;
-  }
-
-  function addMatches(rows) {
-    for (const row of rows) {
-      matches += 1;
-      if (savedResults.length < maxStoredResults) savedResults.push(row);
-      else truncated = true;
-      visibleResults.push(row);
-      if (visibleResults.length > 120) visibleResults.shift();
+  function renderTask(task) {
+    document.querySelector("#processed").textContent = task.processed.toLocaleString();
+    document.querySelector("#found").textContent = task.matches.toLocaleString();
+    document.querySelector("#speed").textContent = Math.round(task.speed).toLocaleString();
+    document.querySelector("#progress").value = task.total === 0n
+      ? 0
+      : Number(task.processed * 10000n / task.total) / 100;
+    for (const family of families) {
+      document.querySelector(`#count-${family}`).textContent =
+        task.familyCounts[families.indexOf(family)].toLocaleString();
     }
-    document.querySelector("#found").textContent = matches.toLocaleString();
-    output.textContent = visibleResults.join("\n") +
-      (truncated ? "\n\n[提示] 结果超过 100,000 条，TXT 仅保存已暂存的前 100,000 条。" : "");
-    downloadButton.disabled = savedResults.length === 0;
+    displayElapsed(task);
   }
 
-  function finish(state, workerProcessed) {
+  function updateSpeed(task) {
+    const now = performance.now();
+    const elapsed = now - task.speedAt;
+    if (elapsed < 500) return;
+    const count = task.processed - task.speedProcessed;
+    task.speed = Number(count) * 1000 / elapsed;
+    task.speedAt = now;
+    task.speedProcessed = task.processed;
+  }
+
+  function addMatches(task, rows) {
+    for (const row of rows) {
+      task.matches += 1;
+      if (task.savedResults.length < maxStoredResults) task.savedResults.push(row);
+      else task.truncated = true;
+      task.visibleResults.push(row);
+      if (task.visibleResults.length > 120) task.visibleResults.shift();
+    }
+    output.textContent = task.visibleResults.join("\n") +
+      (task.truncated ? "\n\n[提示] 结果超过 100,000 条，TXT 仅保存已暂存的前 100,000 条。" : "");
+    downloadButton.disabled = task.savedResults.length === 0;
+  }
+
+  function setButtons(running, paused = false) {
+    startButton.disabled = running;
+    startButton.textContent = paused ? "继续跑号" : "开始跑号";
+    stopButton.disabled = !running;
+    downloadButton.disabled = !currentTask || currentTask.savedResults.length === 0;
+  }
+
+  function startClock(task) {
+    task.running = true;
+    task.startedAt = performance.now();
+    task.speedAt = task.startedAt;
+    task.speedProcessed = task.processed;
+    task.speed = 0;
+    if (timer !== null) clearInterval(timer);
+    timer = setInterval(() => {
+      if (currentTask !== task) return;
+      updateSpeed(task);
+      renderTask(task);
+    }, 250);
+  }
+
+  function stopClock(task, keepSpeed = false) {
+    if (task.running) {
+      task.elapsedSeconds += (performance.now() - task.startedAt) / 1000;
+      task.running = false;
+    }
+    task.startedAt = 0;
+    if (!keepSpeed) task.speed = 0;
     if (timer !== null) {
-      elapsedSeconds += (performance.now() - startedAt) / 1000;
       clearInterval(timer);
       timer = null;
     }
-    if (worker) {
-      worker.terminate();
-      worker = null;
-    }
-    if (workerProcessed !== undefined) processed = BigInt(workerProcessed);
-    document.querySelector("#processed").textContent = processed.toLocaleString();
-    showElapsed();
-    statusLabel.textContent = state;
-    setRunning(false);
+    renderTask(task);
   }
 
   function readConfig() {
@@ -241,12 +284,22 @@
     const totalBytes = new TextEncoder().encode(prefix + suffix).length + widths[0] * length;
     if (totalBytes > 252) throw new Error("名字总字节数超过 252。");
 
-    const start = BigInt(form.elements.start.value);
-    const count = BigInt(form.elements.count.value);
+    let start;
+    let count;
+    try {
+      start = BigInt(form.elements.start.value);
+      count = BigInt(form.elements.count.value);
+    } catch {
+      throw new Error("起始序号和候选数量必须是非负整数。");
+    }
     if (count < 1n) throw new Error("候选数量必须大于 0。");
     const totalCandidates = BigInt(chars.length) ** BigInt(length);
     if (start + count > totalCandidates)
       throw new Error("起始序号与候选数量超出字符集可表示范围。");
+
+    const workers = Number(form.elements.workers.value);
+    if (![1, 2, 4, 6].includes(workers))
+      throw new Error("Worker 数必须是 1、2、4 或 6。");
 
     const thresholds = [];
     let familyMask = 0;
@@ -266,70 +319,221 @@
     return {
       team, prefix, suffix, charset: chars.join(""), length,
       start: start.toString(), count: count.toString(),
-      thresholds, familyMask
+      thresholds, familyMask, workers
     };
+  }
+
+  function stopWorkers(task) {
+    for (const state of task.workers) state.worker.terminate();
+    task.workers = [];
+    task.activeJobs = 0;
+  }
+
+  function finishPaused(task) {
+    if (currentTask !== task || !task.pauseRequested || task.activeJobs !== 0) return;
+    task.pauseRequested = false;
+    task.paused = true;
+    stopClock(task);
+    statusLabel.textContent =
+      `已暂停 · 已测 ${task.processed.toLocaleString()} 个；继续时从断点接着测`;
+    setButtons(false, true);
+  }
+
+  function finishComplete(task) {
+    if (currentTask !== task || task.pauseRequested || task.activeJobs !== 0 ||
+        task.pendingRanges.length !== 0 || task.nextUnassigned < task.rangeEnd) return;
+    stopClock(task, true);
+    if (task.elapsedSeconds > 0)
+      task.speed = Number(task.processed) / task.elapsedSeconds;
+    renderTask(task);
+    stopWorkers(task);
+    progressBar.value = 100;
+    statusLabel.textContent = `完成 · 共检测 ${task.processed.toLocaleString()} 个候选`;
+    setButtons(false);
+  }
+
+  function maybeFinish(task) {
+    if (task.pauseRequested) finishPaused(task);
+    else finishComplete(task);
+  }
+
+  function nextJob(task) {
+    if (task.pendingRanges.length > 0) return task.pendingRanges.shift();
+    if (task.nextUnassigned >= task.rangeEnd) return null;
+    const start = task.nextUnassigned;
+    const end = start + chunkSize < task.rangeEnd ? start + chunkSize : task.rangeEnd;
+    task.nextUnassigned = end;
+    return {start, end};
+  }
+
+  function dispatchNext(task, state) {
+    if (currentTask !== task || !task.running || task.paused || task.pauseRequested ||
+        !state.ready || state.busy) return;
+    const range = nextJob(task);
+    if (!range) {
+      maybeFinish(task);
+      return;
+    }
+    const job = {...range, id: task.nextJobId++};
+    state.job = job;
+    state.busy = true;
+    task.activeJobs += 1;
+    state.worker.postMessage({
+      type: "job",
+      id: job.id,
+      start: job.start.toString(),
+      end: job.end.toString()
+    });
+  }
+
+  function workerMessage(task, state, message) {
+    if (currentTask !== task) return;
+    if (message.type === "ready") {
+      state.ready = true;
+      if (task.workers.every(worker => worker.ready) && task.running) {
+        statusLabel.textContent = `正在跑号 · ${task.config.workers} 个 Worker`;
+        for (const worker of task.workers) dispatchNext(task, worker);
+        maybeFinish(task);
+      }
+      return;
+    }
+    if (message.type === "progress") {
+      task.processed += BigInt(message.processed);
+      for (let family = 0; family < 5; family += 1)
+        task.familyCounts[family] += BigInt(message.counts[family]);
+      addMatches(task, message.matches);
+      updateSpeed(task);
+      renderTask(task);
+      return;
+    }
+    if (message.type === "error") {
+      failTask(task, `运行失败：${message.message}`);
+      return;
+    }
+    if (message.type !== "job-complete" && message.type !== "job-paused") return;
+    if (!state.busy || state.job.id !== message.jobId) return;
+
+    const job = state.job;
+    state.busy = false;
+    state.job = null;
+    task.activeJobs -= 1;
+    if (message.type === "job-paused") {
+      const next = BigInt(message.nextIndex);
+      if (next < job.end) task.pendingRanges.unshift({start: next, end: job.end});
+    }
+    if (task.pauseRequested) {
+      maybeFinish(task);
+      return;
+    }
+    dispatchNext(task, state);
+    maybeFinish(task);
+  }
+
+  function failTask(task, message) {
+    if (currentTask !== task) return;
+    stopClock(task);
+    stopWorkers(task);
+    task.paused = false;
+    task.pauseRequested = false;
+    statusLabel.textContent = message;
+    setButtons(false);
+  }
+
+  function startWorkers(task) {
+    for (let i = 0; i < task.config.workers; i += 1) {
+      const worker = new Worker(new URL("pbb709_worker.js", location.href));
+      const state = {worker, ready: false, busy: false, job: null};
+      task.workers.push(state);
+      worker.onmessage = event => workerMessage(task, state, event.data);
+      worker.onerror = event => failTask(task, `Worker 错误：${event.message}`);
+      worker.postMessage({type: "init", config: task.config});
+    }
+  }
+
+  function startNewTask(config) {
+    if (currentTask) {
+      if (timer !== null) clearInterval(timer);
+      stopWorkers(currentTask);
+    }
+    const start = BigInt(config.start);
+    const task = {
+      config,
+      key: JSON.stringify(config),
+      total: BigInt(config.count),
+      rangeEnd: start + BigInt(config.count),
+      nextUnassigned: start,
+      nextJobId: 0,
+      pendingRanges: [],
+      activeJobs: 0,
+      workers: [],
+      processed: 0n,
+      familyCounts: [0n, 0n, 0n, 0n, 0n],
+      matches: 0,
+      savedResults: [],
+      visibleResults: [],
+      truncated: false,
+      elapsedSeconds: 0,
+      startedAt: 0,
+      speedAt: 0,
+      speedProcessed: 0n,
+      speed: 0,
+      running: false,
+      paused: false,
+      pauseRequested: false
+    };
+    currentTask = task;
+    output.textContent = "";
+    startClock(task);
+    renderTask(task);
+    setButtons(true);
+    statusLabel.textContent = `正在加载评分核心 · 启动 ${config.workers} 个 Worker`;
+    startWorkers(task);
+  }
+
+  function resumeTask(task) {
+    task.paused = false;
+    task.pauseRequested = false;
+    startClock(task);
+    setButtons(true);
+    statusLabel.textContent = "正在从断点继续跑号…";
+    for (const state of task.workers) dispatchNext(task, state);
+    maybeFinish(task);
   }
 
   form.addEventListener("submit", event => {
     event.preventDefault();
     try {
       const config = readConfig();
-      processed = 0n;
-      total = BigInt(config.count);
-      matches = 0;
-      savedResults = [];
-      visibleResults = [];
-      truncated = false;
-      output.textContent = "";
-      document.querySelector("#found").textContent = "0";
-      document.querySelector("#processed").textContent = "0";
-      progressBar.value = 0;
-      elapsedSeconds = 0;
-      startedAt = performance.now();
-      worker = new Worker(new URL("pbb709_worker.js", location.href));
-      worker.onmessage = event => {
-        const message = event.data;
-        if (message.type === "progress") {
-          processed = BigInt(message.processed);
-          document.querySelector("#processed").textContent = processed.toLocaleString();
-          progressBar.value = total === 0n ? 0 : Number(processed * 10000n / total) / 100;
-          addMatches(message.matches);
-          return;
-        }
-        if (message.type === "complete") {
-          processed = BigInt(message.processed);
-          finish("完成", message.processed);
-        } else if (message.type === "stopped") {
-          finish("已停止", message.processed);
-        } else if (message.type === "error") {
-          finish(`运行失败：${message.message}`, message.processed);
-        }
-      };
-      worker.onerror = event => finish(`Worker 错误：${event.message}`, processed.toString());
-      timer = setInterval(showElapsed, 250);
-      setRunning(true);
-      statusLabel.textContent = `正在加载评分核心 · 目标 ${total.toLocaleString()} 个候选`;
-      worker.postMessage({type: "run", config});
+      const key = JSON.stringify(config);
+      if (currentTask?.paused && currentTask.key === key) resumeTask(currentTask);
+      else startNewTask(config);
     } catch (error) {
       statusLabel.textContent = `无法开始：${error.message}`;
     }
   });
 
   stopButton.addEventListener("click", () => {
-    if (!worker) return;
-    statusLabel.textContent = "正在停止…";
-    worker.postMessage({type: "stop"});
+    const task = currentTask;
+    if (!task || !task.running || task.pauseRequested) return;
+    task.pauseRequested = true;
+    startButton.disabled = true;
+    stopButton.disabled = true;
+    statusLabel.textContent = "正在安全暂停…";
+    for (const state of task.workers) {
+      if (state.busy) state.worker.postMessage({type: "stop"});
+    }
+    finishPaused(task);
   });
 
   downloadButton.addEventListener("click", () => {
-    if (!savedResults.length) return;
-    const blob = new Blob([savedResults.join("\n") + "\n"], {type: "text/plain;charset=utf-8"});
+    if (!currentTask || !currentTask.savedResults.length) return;
+    const blob = new Blob([currentTask.savedResults.join("\n") + "\n"], {type: "text/plain;charset=utf-8"});
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = "pbb709-results.txt";
     anchor.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
   for (const family of families) {
@@ -337,7 +541,7 @@
       if (Number(event.target.value) > 0) form.elements[`use_${family}`].checked = true;
     });
   }
-  setRunning(false);
+  setButtons(false);
 </script>
 </body>
 </html>
