@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10151c">
+  <title>PBB 7.0.9 测号（iPad）</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: #10151c;
+      color: #e8eef5;
+      -webkit-text-size-adjust: 100%;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px 14px max(36px, env(safe-area-inset-bottom)); }
+    main { max-width: 900px; margin: auto; }
+    h1 { margin: 0 0 6px; font-size: 1.55rem; }
+    h2 { margin: 0 0 14px; font-size: 1.05rem; }
+    p { margin: 7px 0; }
+    .subtle, .hint { color: #aab8c7; }
+    .subtle { margin: 0 0 18px; }
+    section {
+      margin: 14px 0;
+      padding: 16px;
+      border: 1px solid #293544;
+      border-radius: 12px;
+      background: #171f29;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+    label { display: flex; flex-direction: column; gap: 5px; font-weight: 600; }
+    input[type="text"], input[type="number"] {
+      width: 100%; min-height: 44px; padding: 9px 10px;
+      border: 1px solid #3a4859; border-radius: 7px;
+      background: #0e141b; color: inherit; font: inherit; font-size: 16px;
+    }
+    .hint { font-size: .88rem; font-weight: 400; }
+    .families { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 9px; }
+    .family {
+      display: grid; grid-template-columns: 24px 1fr; align-items: start; gap: 8px;
+      padding: 10px; border: 1px solid #303d4b; border-radius: 8px;
+    }
+    .family input { width: 20px; height: 20px; margin: 4px 0 0; accent-color: #5da9ff; }
+    .family-body { display: grid; gap: 5px; }
+    .family-body strong { text-transform: uppercase; }
+    .actions { display: flex; gap: 9px; flex-wrap: wrap; }
+    button {
+      min-height: 44px; border: 0; border-radius: 7px; padding: 9px 16px;
+      font: inherit; font-weight: 700; color: #09111a; background: #66b2ff;
+    }
+    button.secondary { color: #f0c3c3; background: #613b42; }
+    button:disabled { opacity: .48; }
+    #state { align-self: center; color: #c3d0dd; }
+    .stats { display: flex; gap: 18px; flex-wrap: wrap; margin: 13px 0; }
+    .stat strong { display: block; color: #8ec6ff; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+    .stat span { color: #aab8c7; font-size: .85rem; }
+    progress { width: 100%; height: 13px; accent-color: #66b2ff; }
+    pre {
+      min-height: 100px; max-height: 380px; overflow: auto; margin: 10px 0 0; padding: 11px;
+      border-radius: 8px; background: #0c1117; color: #d7e3ef; white-space: pre-wrap;
+      overflow-wrap: anywhere; font: 13px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    .notice { border-left: 3px solid #e4ad55; color: #e2d0aa; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>PBB 7.0.9 测号</h1>
+  <p class="subtle">适用于 iPad Safari · WebAssembly 本地计算 · 不上传输入和结果</p>
+
+  <form id="run-form">
+    <section>
+      <h2>枚举范围</h2>
+      <div class="grid">
+        <label>队伍名
+          <input name="team" type="text" value="PBB" maxlength="256" required>
+        </label>
+        <label>固定前缀
+          <input name="prefix" type="text" value="">
+        </label>
+        <label>固定后缀
+          <input name="suffix" type="text" value="">
+        </label>
+        <label>字符集
+          <input name="charset" type="text" value="0123456789" required>
+          <span class="hint">字符不可重复；每个字符的 UTF-8 字节宽度必须一致。</span>
+        </label>
+        <label>变量名字长度（字符数）
+          <input name="length" type="number" min="1" max="252" value="4" required>
+        </label>
+        <label>起始序号（从 0 开始）
+          <input name="start" type="text" inputmode="numeric" pattern="[0-9]+" value="0" required>
+        </label>
+        <label>候选数量
+          <input name="count" type="text" inputmode="numeric" pattern="[0-9]+" value="10000" required>
+        </label>
+      </div>
+      <p class="hint">变量部分按字符集顺序展开，最后一位最先变化。单个名字（含前后缀）最多 252 个 UTF-8 字节。</p>
+    </section>
+
+    <section>
+      <h2>评分族与阈值</h2>
+      <div class="families">
+        <label class="family"><input name="use_pd" type="checkbox" checked>
+          <span class="family-body"><strong>PD</strong><input name="min_pd" type="number" value="8800" aria-label="PD 阈值"></span>
+        </label>
+        <label class="family"><input name="use_pp" type="checkbox" checked>
+          <span class="family-body"><strong>PP</strong><input name="min_pp" type="number" value="8000" aria-label="PP 阈值"></span>
+        </label>
+        <label class="family"><input name="use_qd" type="checkbox" checked>
+          <span class="family-body"><strong>QD</strong><input name="min_qd" type="number" value="6200" aria-label="QD 阈值"></span>
+        </label>
+        <label class="family"><input name="use_qp" type="checkbox" checked>
+          <span class="family-body"><strong>QP</strong><input name="min_qp" type="number" value="5400" aria-label="QP 阈值"></span>
+        </label>
+        <label class="family"><input name="use_cqd" type="checkbox" checked>
+          <span class="family-body"><strong>CQD</strong><input name="min_cqd" type="number" value="4000" aria-label="CQD 阈值"></span>
+        </label>
+      </div>
+      <p class="hint">多个正阈值按“任一族达标即保留”处理；正阈值会自动启用该族。分数列按 QP、QD、PP、PD、CQD 顺序显示。</p>
+    </section>
+
+    <section>
+      <div class="actions">
+        <button id="start" type="submit">开始跑号</button>
+        <button id="stop" class="secondary" type="button" disabled>停止</button>
+        <button id="download" type="button" disabled>下载结果 TXT</button>
+        <span id="state" role="status">待机</span>
+      </div>
+      <div class="stats">
+        <div class="stat"><strong id="elapsed">00:00:00</strong><span>已用时间</span></div>
+        <div class="stat"><strong id="processed">0</strong><span>已检测候选</span></div>
+        <div class="stat"><strong id="found">0</strong><span>命中结果</span></div>
+      </div>
+      <progress id="progress" max="100" value="0"></progress>
+      <pre id="results" aria-live="polite"></pre>
+    </section>
+  </form>
+
+  <section class="notice">
+    iPad 版本在 Safari 的 Web Worker 中运行原生 WebAssembly 评分核心，不需要安装 App 或启动电脑服务。
+    浏览器内最多暂存 100,000 条结果供下载；更多命中仍会继续计数和显示最新结果，但不会全部保存在页面内存中。
+    处理速度取决于 iPad 型号与候选范围。
+  </section>
+  <section>
+    <h2>算法说明</h2>
+    <p>候选名字与队伍名进入原生 RC4 状态机，计算属性和技能；随后构造 46 维特征并使用仓库 7.0.9 原生模型评分。</p>
+    <ul>
+      <li><b>QP</b>：模型分按原生口径截断，再减幻术/幻影相关扣分。</li>
+      <li><b>QD</b>：QD 模型分按原生口径截断。</li>
+      <li><b>PP、PD</b>：分别计算模型分，负值归零后四舍五入。</li>
+      <li><b>CQD</b>：条件模型与基准模型取大，再乘 100 并四舍五入。</li>
+    </ul>
+  </section>
+</main>
+<script>
+  const form = document.querySelector("#run-form");
+  const startButton = document.querySelector("#start");
+  const stopButton = document.querySelector("#stop");
+  const downloadButton = document.querySelector("#download");
+  const statusLabel = document.querySelector("#state");
+  const output = document.querySelector("#results");
+  const progressBar = document.querySelector("#progress");
+  const families = ["qp", "qd", "pp", "pd", "cqd"];
+  const maxStoredResults = 100000;
+  let worker = null;
+  let timer = null;
+  let startedAt = 0;
+  let elapsedSeconds = 0;
+  let processed = 0n;
+  let total = 0n;
+  let matches = 0;
+  let savedResults = [];
+  let visibleResults = [];
+  let truncated = false;
+
+  function showElapsed() {
+    const seconds = Math.floor(elapsedSeconds + (worker ? (performance.now() - startedAt) / 1000 : 0));
+    const h = String(Math.floor(seconds / 3600)).padStart(2, "0");
+    const m = String(Math.floor(seconds % 3600 / 60)).padStart(2, "0");
+    const s = String(seconds % 60).padStart(2, "0");
+    document.querySelector("#elapsed").textContent = `${h}:${m}:${s}`;
+  }
+
+  function setRunning(running) {
+    startButton.disabled = running;
+    stopButton.disabled = !running;
+    downloadButton.disabled = savedResults.length === 0;
+  }
+
+  function addMatches(rows) {
+    for (const row of rows) {
+      matches += 1;
+      if (savedResults.length < maxStoredResults) savedResults.push(row);
+      else truncated = true;
+      visibleResults.push(row);
+      if (visibleResults.length > 120) visibleResults.shift();
+    }
+    document.querySelector("#found").textContent = matches.toLocaleString();
+    output.textContent = visibleResults.join("\n") +
+      (truncated ? "\n\n[提示] 结果超过 100,000 条，TXT 仅保存已暂存的前 100,000 条。" : "");
+    downloadButton.disabled = savedResults.length === 0;
+  }
+
+  function finish(state, workerProcessed) {
+    if (timer !== null) {
+      elapsedSeconds += (performance.now() - startedAt) / 1000;
+      clearInterval(timer);
+      timer = null;
+    }
+    if (worker) {
+      worker.terminate();
+      worker = null;
+    }
+    if (workerProcessed !== undefined) processed = BigInt(workerProcessed);
+    document.querySelector("#processed").textContent = processed.toLocaleString();
+    showElapsed();
+    statusLabel.textContent = state;
+    setRunning(false);
+  }
+
+  function readConfig() {
+    const chars = Array.from(form.elements.charset.value);
+    if (!chars.length || new Set(chars).size !== chars.length)
+      throw new Error("字符集不能为空，且不能包含重复字符。");
+    const encoder = new TextEncoder();
+    const widths = chars.map(char => encoder.encode(char).length);
+    if (widths.some(width => width !== widths[0]))
+      throw new Error("字符集中的字符必须具有相同 UTF-8 字节宽度。");
+
+    const team = form.elements.team.value;
+    const prefix = form.elements.prefix.value;
+    const suffix = form.elements.suffix.value;
+    if (!team || /[\r\n\u0000]/u.test(team) || /[\r\n\t\u0000]/u.test(prefix + suffix))
+      throw new Error("队伍名不能为空；前缀/后缀与队伍名不能包含控制字符。");
+    const length = Number(form.elements.namedItem("length").value);
+    if (!Number.isSafeInteger(length) || length < 1)
+      throw new Error("名字长度必须是正整数。");
+    const totalBytes = new TextEncoder().encode(prefix + suffix).length + widths[0] * length;
+    if (totalBytes > 252) throw new Error("名字总字节数超过 252。");
+
+    const start = BigInt(form.elements.start.value);
+    const count = BigInt(form.elements.count.value);
+    if (count < 1n) throw new Error("候选数量必须大于 0。");
+    const totalCandidates = BigInt(chars.length) ** BigInt(length);
+    if (start + count > totalCandidates)
+      throw new Error("起始序号与候选数量超出字符集可表示范围。");
+
+    const thresholds = [];
+    let familyMask = 0;
+    families.forEach((family, index) => {
+      const input = form.elements[`min_${family}`];
+      const threshold = input.value === "" ? 0 : Number(input.value);
+      if (!Number.isSafeInteger(threshold) || threshold < -2147483648 || threshold > 2147483647)
+        throw new Error(`${family.toUpperCase()} 阈值必须是 32 位整数。`);
+      thresholds.push(threshold);
+      if (form.elements[`use_${family}`].checked || threshold > 0) {
+        familyMask |= 1 << index;
+        if (threshold > 0) form.elements[`use_${family}`].checked = true;
+      }
+    });
+    if (familyMask === 0) throw new Error("至少选择一个评分族或设置一个正阈值。");
+
+    return {
+      team, prefix, suffix, charset: chars.join(""), length,
+      start: start.toString(), count: count.toString(),
+      thresholds, familyMask
+    };
+  }
+
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    try {
+      const config = readConfig();
+      processed = 0n;
+      total = BigInt(config.count);
+      matches = 0;
+      savedResults = [];
+      visibleResults = [];
+      truncated = false;
+      output.textContent = "";
+      document.querySelector("#found").textContent = "0";
+      document.querySelector("#processed").textContent = "0";
+      progressBar.value = 0;
+      elapsedSeconds = 0;
+      startedAt = performance.now();
+      worker = new Worker(new URL("pbb709_worker.js", location.href));
+      worker.onmessage = event => {
+        const message = event.data;
+        if (message.type === "progress") {
+          processed = BigInt(message.processed);
+          document.querySelector("#processed").textContent = processed.toLocaleString();
+          progressBar.value = total === 0n ? 0 : Number(processed * 10000n / total) / 100;
+          addMatches(message.matches);
+          return;
+        }
+        if (message.type === "complete") {
+          processed = BigInt(message.processed);
+          finish("完成", message.processed);
+        } else if (message.type === "stopped") {
+          finish("已停止", message.processed);
+        } else if (message.type === "error") {
+          finish(`运行失败：${message.message}`, message.processed);
+        }
+      };
+      worker.onerror = event => finish(`Worker 错误：${event.message}`, processed.toString());
+      timer = setInterval(showElapsed, 250);
+      setRunning(true);
+      statusLabel.textContent = `正在加载评分核心 · 目标 ${total.toLocaleString()} 个候选`;
+      worker.postMessage({type: "run", config});
+    } catch (error) {
+      statusLabel.textContent = `无法开始：${error.message}`;
+    }
+  });
+
+  stopButton.addEventListener("click", () => {
+    if (!worker) return;
+    statusLabel.textContent = "正在停止…";
+    worker.postMessage({type: "stop"});
+  });
+
+  downloadButton.addEventListener("click", () => {
+    if (!savedResults.length) return;
+    const blob = new Blob([savedResults.join("\n") + "\n"], {type: "text/plain;charset=utf-8"});
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "pbb709-results.txt";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  });
+
+  for (const family of families) {
+    form.elements[`min_${family}`].addEventListener("input", event => {
+      if (Number(event.target.value) > 0) form.elements[`use_${family}`].checked = true;
+    });
+  }
+  setRunning(false);
+</script>
+</body>
+</html>
