@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#111827">
+    <meta name="description" content="在浏览器中使用 tswn Openbox 工具">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="stylesheet" href="./openbox.css">
+    <title>Openbox Web</title>
+  </head>
+  <body>
+    <header class="site-header">
+      <div>
+        <p class="eyebrow">TSWN · WASM</p>
+        <h1>Openbox Web</h1>
+        <p class="intro">计算在设备本地运行；支持 iPhone / iPad Safari。</p>
+      </div>
+      <button id="themeToggle" class="secondary" type="button" aria-label="切换浅色或深色主题">切换主题</button>
+    </header>
+
+    <aside class="notice" role="note">
+      DS4 的 ABCP5 阶段需要 Windows 外部程序，当前网页暂不运行该阶段；其余已开放评分使用仓库现有算法。
+      输入和结果不会上传。
+    </aside>
+
+    <nav id="toolTabs" class="tool-tabs" role="tablist" aria-label="Openbox 工具"></nav>
+
+    <main>
+      <section class="panel input-panel" aria-labelledby="toolTitle">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow" id="toolName"></p>
+            <h2 id="toolTitle"></h2>
+          </div>
+          <span id="engineState" class="state" role="status">正在加载计算内核…</span>
+        </div>
+        <form id="toolForm"></form>
+        <div class="actions">
+          <button id="runButton" type="button" disabled>运行</button>
+          <button id="stopButton" class="secondary" type="button" disabled>停止</button>
+          <button id="downloadButton" class="secondary" type="button" disabled>下载结果</button>
+          <button id="clearButton" class="secondary" type="button">清空结果</button>
+        </div>
+        <progress id="progressBar" max="1" value="0" aria-label="计算进度"></progress>
+      </section>
+
+      <section class="panel result-panel" aria-labelledby="resultHeading">
+        <div class="section-heading result-heading">
+          <div>
+            <p class="eyebrow">OUTPUT</p>
+            <h2 id="resultHeading">运行结果</h2>
+          </div>
+          <div class="view-switch" role="group" aria-label="结果视图">
+            <button type="button" data-view="text" aria-pressed="true">文本</button>
+            <button type="button" data-view="cards" aria-pressed="false">卡片</button>
+            <button type="button" data-view="table" aria-pressed="false">表格</button>
+          </div>
+        </div>
+        <p id="resultStatus" class="result-status" aria-live="polite">结果会显示在这里。</p>
+        <pre id="resultText" class="result-content"></pre>
+        <div id="resultCards" class="result-cards" hidden></div>
+        <div id="resultTableWrap" class="result-table-wrap" hidden>
+          <table>
+            <thead><tr><th>#</th><th>结果</th></tr></thead>
+            <tbody id="resultTable"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <footer>Openbox Web · WASM core · 本地计算</footer>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
