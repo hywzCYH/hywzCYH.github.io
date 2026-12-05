@@ -1,4 +1,4 @@
-name: FTS name scan
+name: DOA name scan
 
 on:
   workflow_dispatch:
@@ -16,39 +16,79 @@ jobs:
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 20
       matrix:
         include:
           - id: 1
-            start: 0
-            end: 5
+            start: '60000000000'
+            end: '60999999999'
           - id: 2
-            start: 5
-            end: 10
+            start: '61000000000'
+            end: '61999999999'
           - id: 3
-            start: 10
-            end: 15
+            start: '62000000000'
+            end: '62999999999'
           - id: 4
-            start: 15
-            end: 20
+            start: '63000000000'
+            end: '63999999999'
           - id: 5
-            start: 20
-            end: 25
+            start: '64000000000'
+            end: '64999999999'
           - id: 6
-            start: 25
-            end: 30
+            start: '65000000000'
+            end: '65999999999'
+          - id: 7
+            start: '66000000000'
+            end: '66999999999'
+          - id: 8
+            start: '67000000000'
+            end: '67999999999'
+          - id: 9
+            start: '68000000000'
+            end: '68999999999'
+          - id: 10
+            start: '69000000000'
+            end: '69999999999'
+          - id: 11
+            start: '70000000000'
+            end: '70999999999'
+          - id: 12
+            start: '71000000000'
+            end: '71999999999'
+          - id: 13
+            start: '72000000000'
+            end: '72999999999'
+          - id: 14
+            start: '73000000000'
+            end: '73999999999'
+          - id: 15
+            start: '74000000000'
+            end: '74999999999'
+          - id: 16
+            start: '75000000000'
+            end: '75999999999'
+          - id: 17
+            start: '76000000000'
+            end: '76999999999'
+          - id: 18
+            start: '77000000000'
+            end: '77999999999'
+          - id: 19
+            start: '78000000000'
+            end: '78999999999'
+          - id: 20
+            start: '79000000000'
+            end: '79999999999'
     steps:
       - uses: actions/checkout@v4
       - name: Build scanner
         run: g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ForiOsNature.cpp -o ForiOsNature
       - name: Scan assigned range
         run: |
-          start=$(( ${{ matrix.start }} * 100000000 ))
-          end=$(( ${{ matrix.end }} * 100000000 ))
-          ./ForiOsNature --start "$start" --end "$end" --out "result-${{ matrix.id }}.txt"
+          ./ForiOsNature --start '${{ matrix.start }}' --end '${{ matrix.end }}' --out "result-${{ matrix.id }}.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: fts-results-${{ matrix.id }}
+          name: doa-results-${{ matrix.id }}
           path: result-${{ matrix.id }}.txt
           if-no-files-found: error
 
@@ -59,8 +99,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: fts-results-*
-          path: fts-artifacts
+          pattern: doa-results-*
+          path: doa-artifacts
       - name: Combine pure names
         run: |
           python3 - <<'PY'
@@ -69,8 +109,8 @@ jobs:
           output = Path("FTS-results.txt")
           seen = set()
           with output.open("w", encoding="utf-8") as merged:
-              for job in range(1, 7):
-                  result = Path("fts-artifacts") / f"fts-results-{job}" / f"result-{job}.txt"
+              for job in range(1, 21):
+                  result = Path("doa-artifacts") / f"doa-results-{job}" / f"result-{job}.txt"
                   with result.open(encoding="utf-8") as source:
                       for line in source:
                           name = line.rstrip("\r\n")

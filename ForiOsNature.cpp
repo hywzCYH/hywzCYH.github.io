@@ -1,17 +1,21 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -22,11 +26,12 @@ constexpr int kSkillCount = 40;
 constexpr int kFeatureCount = 46;
 constexpr int kModelSize = 1124;
 constexpr long long kBlockSize = 20000;
+constexpr int kThreadCount = 4;
 constexpr double kE8Threshold = 672.0;
 constexpr std::array<int, 4> kScoreThresholds{5500, 5800, 7800, 3700};
 constexpr std::array<std::string_view, 4> kModelFiles{
     "NrD/qp0", "NrD/qd0", "NrD/pp0", "NrD/cqd0"};
-constexpr std::string_view kPrefix = "test";
+constexpr std::string_view kPrefix = "DOA";
 constexpr std::string_view kTeam = "HYWZ";
 
 using Model = std::array<double, kModelSize>;
@@ -404,50 +409,98 @@ void run(const Options& options) {
     }
     output.exceptions(std::ios::badbit | std::ios::failbit);
 
-    Name name(kTeam);
     const long long total = options.end - options.start + 1;
-    long long processed = 0;
-    long long hits = 0;
-    long long nextReport = 5000000;
+    std::atomic<long long> nextStart{options.start};
+    std::atomic<long long> processed{0};
+    std::atomic<long long> hits{0};
+    std::atomic<long long> nextReport{5000000};
+    std::atomic<bool> failed{false};
+    std::mutex outputMutex;
+    std::mutex logMutex;
+    std::mutex errorMutex;
+    std::exception_ptr workerError;
     const auto started = std::chrono::steady_clock::now();
 
     std::cerr << "跑号区间: [" << options.start << ", " << options.end
               << "]，前缀: " << kPrefix << "，战队: " << kTeam
-              << "，线程: 1，块大小: " << kBlockSize << '\n';
+              << "，线程: " << kThreadCount << "，块大小: " << kBlockSize << '\n';
 
-    for (long long blockStart = options.start; blockStart <= options.end;) {
-        const long long remaining = options.end - blockStart;
-        const long long blockEnd =
-            blockStart + std::min(kBlockSize - 1, remaining);
-        for (long long number = blockStart; number <= blockEnd; ++number) {
-            const std::string fullName =
-                std::string(kPrefix) + " " + std::to_string(number);
-            const Candidate result = evaluate(name, fullName, models);
-            if (result.e8 >= kE8Threshold &&
-                (result.scores[0] >= kScoreThresholds[0] ||
-                 result.scores[1] >= kScoreThresholds[1] ||
-                 result.scores[2] >= kScoreThresholds[2] ||
-                 result.scores[3] >= kScoreThresholds[3])) {
-                output << fullName << '@' << kTeam << '\n';
-                ++hits;
+    const auto scan = [&]() {
+        try {
+            Name name(kTeam);
+            while (!failed.load()) {
+                const long long blockStart = nextStart.fetch_add(kBlockSize);
+                if (blockStart > options.end) break;
+                const long long remaining = options.end - blockStart;
+                const long long blockEnd =
+                    blockStart + std::min(kBlockSize - 1, remaining);
+
+                for (long long number = blockStart; number <= blockEnd; ++number) {
+                    const std::string fullName =
+                        std::string(kPrefix) + " " + std::to_string(number);
+                    const Candidate result = evaluate(name, fullName, models);
+                    if (result.e8 >= kE8Threshold &&
+                        (result.scores[0] >= kScoreThresholds[0] ||
+                         result.scores[1] >= kScoreThresholds[1] ||
+                         result.scores[2] >= kScoreThresholds[2] ||
+                         result.scores[3] >= kScoreThresholds[3])) {
+                        {
+                            std::lock_guard<std::mutex> lock(outputMutex);
+                            output << fullName << '@' << kTeam << '\n';
+                            if (!output) {
+                                throw std::runtime_error("写入结果文件失败");
+                            }
+                        }
+                        hits.fetch_add(1);
+                    }
+                }
+
+                const long long count = blockEnd - blockStart + 1;
+                const long long done = processed.fetch_add(count) + count;
+                long long reportAt = nextReport.load();
+                while (done >= reportAt) {
+                    if (nextReport.compare_exchange_weak(reportAt, reportAt + 5000000)) {
+                        const double elapsed = std::chrono::duration<double>(
+                            std::chrono::steady_clock::now() - started).count();
+                        std::lock_guard<std::mutex> lock(logMutex);
+                        std::cerr << "进度: " << done << '/' << total
+                                  << "，达标: " << hits.load()
+                                  << "，速度: "
+                                  << static_cast<long long>(done / elapsed)
+                                  << " 个/秒\n";
+                        break;
+                    }
+                }
             }
-            ++processed;
-            if (processed >= nextReport) {
-                const double elapsed = std::chrono::duration<double>(
-                    std::chrono::steady_clock::now() - started).count();
-                std::cerr << "进度: " << processed << '/' << total
-                          << "，达标: " << hits
-                          << "，速度: " << static_cast<long long>(processed / elapsed)
-                          << " 个/秒\n";
-                nextReport += 5000000;
-            }
+        } catch (...) {
+            failed.store(true);
+            std::lock_guard<std::mutex> lock(errorMutex);
+            if (!workerError) workerError = std::current_exception();
         }
-        if (blockEnd == options.end) break;
-        blockStart = blockEnd + 1;
+    };
+
+    std::vector<std::thread> workers;
+    workers.reserve(kThreadCount);
+    for (int i = 0; i < kThreadCount; ++i) {
+        workers.emplace_back(scan);
+    }
+    for (auto& worker : workers) {
+        worker.join();
+    }
+    if (workerError) {
+        std::rethrow_exception(workerError);
     }
 
     output.close();
-    std::cerr << "完成: 共检查 " << processed << " 个，达标 " << hits << " 个\n";
+    const long long totalProcessed = processed.load();
+    const long long totalHits = hits.load();
+    if (totalProcessed != total) {
+        throw std::runtime_error(
+            "扫描号码数量不匹配: 预期 " + std::to_string(total) +
+            ", 实际 " + std::to_string(totalProcessed));
+    }
+    std::cerr << "完成: 共检查 " << totalProcessed << " 个，达标 "
+              << totalHits << " 个\n";
 }
 
 }  // namespace
