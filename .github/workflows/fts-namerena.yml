@@ -1,0 +1,92 @@
+name: FTS name scan
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fts-name-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - id: 1
+            start: 0
+            end: 5
+          - id: 2
+            start: 5
+            end: 10
+          - id: 3
+            start: 10
+            end: 15
+          - id: 4
+            start: 15
+            end: 20
+          - id: 5
+            start: 20
+            end: 25
+          - id: 6
+            start: 25
+            end: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build scanner
+        run: g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ForiOsNature.cpp -o ForiOsNature
+      - name: Scan assigned range
+        run: |
+          start=$(( ${{ matrix.start }} * 100000000 ))
+          end=$(( ${{ matrix.end }} * 100000000 ))
+          ./ForiOsNature --start "$start" --end "$end" --out "result-${{ matrix.id }}.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fts-results-${{ matrix.id }}
+          path: result-${{ matrix.id }}.txt
+          if-no-files-found: error
+
+  publish:
+    needs: scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fts-results-*
+          path: fts-artifacts
+      - name: Combine pure names
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          output = Path("FTS-results.txt")
+          seen = set()
+          with output.open("w", encoding="utf-8") as merged:
+              for job in range(1, 7):
+                  result = Path("fts-artifacts") / f"fts-results-{job}" / f"result-{job}.txt"
+                  with result.open(encoding="utf-8") as source:
+                      for line in source:
+                          name = line.rstrip("\r\n")
+                          if name and name not in seen:
+                              seen.add(name)
+                              merged.write(name + "\n")
+          print(f"Saved {len(seen)} unique names to {output}")
+          PY
+      - name: Publish results to repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add FTS-results.txt
+          if git diff --cached --quiet; then
+            echo "FTS-results.txt is unchanged."
+          else
+            git commit -m "Add FTS scan results"
+            git push
+          fi
