@@ -38,7 +38,7 @@
 <div class="card">
   <h2>⚡ Namerena 多核极速筛选（四池版）</h2>
   <div class="row">
-    <div class="item"><label>前缀</label><input id="prefix" value="Fin "></div>
+    <div class="item"><label>前缀</label><input id="prefix" value="Fin"></div>
     <div class="item"><label>战队</label><input id="team" value="HYWZ"></div>
     <div class="item"><label>起始号</label><input id="start" type="number" value="0" step="0.1"></div>
     <div class="item"><label>结束号</label><input id="end" type="number" value="1" step="0.1"></div>
@@ -171,10 +171,10 @@ function initTeam(team) {
 }
 
 function initPrefix(prefix) {
-  const pb = encoder.encode(prefix);
-  p_len = pb.length;
+  p_len = prefix.length;
   nameBuf[0] = 0;
-  for (let k = 0; k < p_len; k++) nameBuf[k + 1] = pb[k];
+  for (let k = 0; k < p_len; k++) nameBuf[k + 1] = prefix.charCodeAt(k);
+  nameBuf[p_len + 1] = 32;
 }
 
 self.onmessage = function(e) {
@@ -256,7 +256,8 @@ self.onmessage = function(e) {
     const res   = med3(base[25], base[26], base[27]) + 36;
     const intel = med3(base[28], base[29], base[30]) + 36;
 
-    const e8 = hp * 0.3333333333333333 + atk + def + spd + agi + mag + res + intel;
+    const intSum = atk + def + spd + agi + mag + res + intel;
+    const e8 = hp * 0.3333333333333333 + intSum;
     processed++;
 
     if (e8 < th_e8) continue;
@@ -473,8 +474,10 @@ class ParallelPool {
     this.results = [];
     this.onProgress = null;
     this.onDone = null;
+    this.onError = null;
     this.running = false;
     this.pendingStop = 0;
+    this.stopRequested = false;
     this.th_e8 = 0;
     this.th_sqp = 0;
     this.th_sqd = 0;
@@ -507,7 +510,7 @@ class ParallelPool {
     })));
   }
 
-  startRun(start, end, th, onProgress, onDone) {
+  startRun(start, end, th, onProgress, onDone, onError) {
     this.nextStart = start;
     this.end = end;
     this.processed = 0;
@@ -515,8 +518,10 @@ class ParallelPool {
     this.results = [];
     this.onProgress = onProgress;
     this.onDone = onDone;
+    this.onError = onError;
     this.running = true;
     this.pendingStop = 0;
+    this.stopRequested = false;
     this.th_e8 = th.e8;
     this.th_sqp = th.sqp;
     this.th_sqd = th.sqd;
@@ -526,8 +531,7 @@ class ParallelPool {
     for (let i = 0; i < this.numWorkers; i++) {
       this.workers[i].onmessage = (e) => this.handleMsg(i, e.data);
       this.workers[i].onerror = (err) => {
-        console.error('Worker error:', err);
-        this.dispatch(i);
+        this.fail(new Error(err.message || 'Worker 执行失败'));
       };
       this.dispatch(i);
     }
@@ -557,23 +561,32 @@ class ParallelPool {
   }
 
   handleMsg(i, d) {
+    if (!this.running) return;
     if (d.type === 'done') {
       this.processed += d.processed;
       for (const r of d.results) this.results.push(r);
       if (this.onProgress) this.onProgress(this.processed, this.total, this.results.length);
       if (this.nextStart <= this.end) this.dispatch(i);
+      else this.workers[i].postMessage({ type: 'stop' });
     } else if (d.type === 'stopped') {
       this.pendingStop++;
       if (this.pendingStop === this.numWorkers) {
         this.running = false;
-        if (this.onDone) this.onDone(this.results, this.processed, false);
+        if (this.onDone) this.onDone(this.results, this.processed, this.stopRequested);
       }
     }
   }
 
   stop() {
     if (!this.running) return;
+    this.stopRequested = true;
     this.nextStart = this.end + 1;
+  }
+
+  fail(error) {
+    if (!this.running) return;
+    this.terminate();
+    if (this.onError) this.onError(error);
   }
 
   terminate() {
@@ -623,6 +636,9 @@ async function loadModels() {
         if (m) arr = new Function('return ' + m[0])();
       }
       if (!arr || !arr.length) throw new Error('解析失败');
+      if (arr.length !== 1124 || arr.some(value => !Number.isFinite(value))) {
+        throw new Error(name + ' 模型必须包含 1124 个有效系数');
+      }
       results[name] = new Float64Array(arr);
       done++;
       $('modelState').textContent = '加载中 ' + done + '/' + files.length;
@@ -639,29 +655,32 @@ async function startEval() {
   if (!modelData) return alert('模型未加载完成');
   if (currentPool && currentPool.running) return;
 
-  const prefix = $('prefix').value;
+  const prefix = $('prefix').value.trim();
   const team = $('team').value.trim();
   const unit = parseInt($('unit').value);
   const start = Math.round(parseFloat($('start').value) * unit);
   const end = Math.round(parseFloat($('end').value) * unit);
   const hc = navigator.hardwareConcurrency || 8;
-  const threads = Math.min(parseInt($('threads').value) || hc, 64);
+  const requestedThreads = parseInt($('threads').value, 10);
+  const threads = Math.max(1, Math.min(requestedThreads || hc, 64));
   const BLOCK = Math.max(500, parseInt($('block').value) || 20000);
 
   const th = {
     e8: parseFloat($('th_e8').value) || 0,
-    sqp: parseFloat($('th_sqp').value) || 0,
-    sqd: parseFloat($('th_sqd').value) || 0,
-    spp: parseFloat($('th_spp').value) || 0,
-    scqd: parseFloat($('th_scqd').value) || 0,
+    sqp: parseFloat($('th_sqp').value) || -9999999,
+    sqd: parseFloat($('th_sqd').value) || -9999999,
+    spp: parseFloat($('th_spp').value) || -9999999,
+    scqd: parseFloat($('th_scqd').value) || -9999999,
   };
 
-  if (start > end) return alert('起始值不能大于结束值');
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= end) {
+    return alert('起始值和结束值必须是安全整数，且起始值小于结束值');
+  }
 
   if (currentPool) { currentPool.terminate(); currentPool = null; }
 
   $('runBtn').disabled = true;
-  $('stopBtn').disabled = false;
+  $('stopBtn').disabled = true;
   $('stopBtn').style.display = 'inline-block';
   $('bar').style.width = '0%';
   $('outQP').value = ''; $('outQD').value = '';
@@ -684,6 +703,7 @@ async function startEval() {
   }
 
   $('status').innerHTML = '运行中...';
+  $('stopBtn').disabled = false;
   runStartTime = performance.now();
   speedSampleTime = runStartTime;
   speedSampleProcessed = 0;
@@ -718,7 +738,7 @@ async function startEval() {
     (results, processed, wasStopped) => {
       const qpList = [], qdList = [], ppList = [], cqdList = [];
       for (const r of results) {
-        const name = prefix + r.n + '@' + team;
+        const name = prefix + ' ' + r.n + '@' + team;
         if (r.pq)  qpList.push({  v: r.qp,  s: name + ' | 八围:' + r.e8.toFixed(2) + ' | SQP:'  + r.qp  });
         if (r.pd)  qdList.push({  v: r.qd,  s: name + ' | 八围:' + r.e8.toFixed(2) + ' | SQD:'  + r.qd  });
         if (r.pp_) ppList.push({  v: r.pp,  s: name + ' | 八围:' + r.e8.toFixed(2) + ' | SPP:'  + r.pp  });
@@ -748,6 +768,12 @@ async function startEval() {
         ' | 平均 <b>' + avg.toFixed(0) + '/s</b>';
       $('runBtn').disabled = false;
       $('stopBtn').style.display = 'none';
+    },
+    (error) => {
+      $('status').innerHTML = '<span class="bad">❌ 计算失败: ' + error.message + '</span>';
+      $('runBtn').disabled = false;
+      $('stopBtn').style.display = 'none';
+      currentPool = null;
     }
   );
 }
