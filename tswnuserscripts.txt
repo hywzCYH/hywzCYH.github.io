@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tswn批量Formal1
 // @namespace    local.tswn.batch-score
-// @version      2.0.1
+// @version      2.2.0
 // @description  TSWN 名单批量 Formal 评分工具
 // @include      https://shenjack.top:10007/static/tswn/examples/show.html*
 // @run-at       document-idle
@@ -13,25 +13,32 @@
   "use strict";
 
   const PANEL_ID = "tswn-batch-score-panel";
-  const VERSION = "2.0.1";
+  const VERSION = "2.2.0";
   const existingPanel = document.getElementById(PANEL_ID);
   if (existingPanel?.dataset.version === VERSION) return;
   existingPanel?.remove();
 
   const PAGE_BASE = new URL(".", location.href).href;
   const METRICS = [
-    { key: "normalDuel", label: "普通单挑", enhanced: false, duel: true },
-    { key: "enhancedDuel", label: "强化单挑", enhanced: true, duel: true },
-    { key: "normalScore", label: "普通综合", enhanced: false, duel: false },
-    { key: "enhancedScore", label: "强化综合", enhanced: true, duel: false },
+    { key: "normalDuel", label: "普通单挑", code: "pd", defaultThreshold: 8700, enhanced: false, duel: true },
+    { key: "enhancedDuel", label: "强化单挑", code: "qd", defaultThreshold: 5800, enhanced: true, duel: true },
+    { key: "normalScore", label: "普通综合", code: "pp", defaultThreshold: 7800, enhanced: false, duel: false },
+    { key: "enhancedScore", label: "强化综合", code: "qp", defaultThreshold: 5500, enhanced: true, duel: false },
   ];
+  const FILTER_METRICS = [
+    METRICS[3],
+    METRICS[1],
+    METRICS[2],
+    METRICS[0],
+  ];
+  const DEFAULT_TOTAL_THRESHOLD = 28000;
   const RUNS_PER_METRIC = 10000;
   const CANCELLED = "批量评分已停止";
 
   const style = document.createElement("style");
   style.textContent = `
     #${PANEL_ID} {
-      position: relative; width: 100%; max-height: calc(94vh - 24px);
+      position: relative; width: 100%; height: 100%; max-height: 96vh; min-height: 0;
       display: flex; flex-direction: column; gap: 8px;
       overflow-x: hidden; overflow-y: auto;
       padding: 14px; border: 1px solid #64748b; border-radius: 10px;
@@ -45,7 +52,7 @@
     #${PANEL_ID} h2 { margin: 0; font-size: 17px; }
     #${PANEL_ID} p { margin: 0; color: #cbd5e1; }
     #${PANEL_ID} textarea {
-      width: 100%; min-height: 100px; resize: vertical; padding: 8px;
+      width: 100%; min-height: 140px; resize: vertical; padding: 8px;
       flex: 0 0 auto;
       color: #e2e8f0; background: #1e293b; border: 1px solid #475569;
       border-radius: 6px; font: 13px/1.45 ui-monospace, monospace;
@@ -71,6 +78,20 @@
       display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
     }
     #${PANEL_ID} .metric-options input { accent-color: #22c55e; }
+    #${PANEL_ID} .score-thresholds {
+      display: grid; flex: 0 0 auto; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px; width: 100%; padding: 8px;
+      border: 1px solid #334155; border-radius: 6px; background: #1e293b;
+    }
+    #${PANEL_ID} .score-thresholds label {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    #${PANEL_ID} .score-threshold {
+      width: 90px; min-height: 34px; padding: 6px 8px;
+      border: 1px solid #64748b; border-radius: 5px;
+      background: #1e293b; color: #e2e8f0; font: inherit;
+    }
+    #${PANEL_ID} .score-thresholds[hidden] { display: none !important; }
     #${PANEL_ID} .output-toolbar {
       display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center;
       justify-content: space-between; gap: 8px;
@@ -100,7 +121,7 @@
     #${PANEL_ID} .status { flex: 0 0 auto; }
     #${PANEL_ID} .status { min-height: 1.4em; overflow-wrap: anywhere; }
     #${PANEL_ID} .results {
-      flex: 1 0 80px; min-height: 80px; overflow: auto;
+      flex: 1 1 auto; min-height: 180px; overflow: auto;
       border-top: 1px solid #334155; padding-top: 8px;
     }
     #${PANEL_ID} .result-card {
@@ -126,7 +147,8 @@
   panel.style.setProperty("top", "12px", "important");
   panel.style.setProperty("right", "12px", "important");
   panel.style.setProperty("width", "min(860px, calc(100vw - 24px))", "important");
-  panel.style.setProperty("max-height", "94vh", "important");
+  panel.style.setProperty("height", "min(96vh, 1000px)", "important");
+  panel.style.setProperty("max-height", "96vh", "important");
   panel.style.setProperty("display", "block", "important");
   panel.style.setProperty("visibility", "visible", "important");
   panel.style.setProperty("pointer-events", "auto", "important");
@@ -147,6 +169,8 @@
       ).join("")}
     </div>
     <div class="input-actions">
+      <button class="import-file secondary" type="button">导入 TXT</button>
+      <input class="input-file" type="file" accept=".txt,text/plain" hidden>
       <button class="paste-input secondary" type="button">粘贴输入</button>
       <button class="clear-input secondary" type="button">清空输入</button>
       <button class="self-check secondary" type="button">运行自检</button>
@@ -166,11 +190,23 @@
         <select class="copy-format" aria-label="复制结果 TXT 格式">
           <option value="detailed">详细</option>
           <option value="concise">精简</option>
+          <option value="score-filter">阈值筛选</option>
         </select>
         <button class="copy-output secondary" type="button" disabled>复制结果 TXT</button>
         <button class="clear-output secondary" type="button" disabled>清除结果</button>
       </div>
     </div>
+    <div class="score-thresholds" hidden>
+      ${FILTER_METRICS.map(metric => `
+        <label>${metric.label}（${metric.code}）≥
+          <input class="score-threshold" type="number" step="any" data-score-key="${metric.key}" value="${metric.defaultThreshold}" aria-label="${metric.label} 筛选阈值">
+        </label>
+      `).join("")}
+      <label>四项总分 ≥
+        <input class="score-threshold total-score-threshold" type="number" step="any" value="${DEFAULT_TOTAL_THRESHOLD}" aria-label="四项总分筛选阈值">
+      </label>
+    </div>
+    <p class="filter-status hint" aria-live="polite"></p>
     <div class="results" aria-live="polite"></div>
   `;
   shadowRoot.append(panelContent);
@@ -179,6 +215,8 @@
   const $ = selector => shadowRoot.querySelector(selector);
   const input = $("textarea");
   const startButton = $(".start-button");
+  const importFileButton = $(".import-file");
+  const inputFile = $(".input-file");
   const pasteInputButton = $(".paste-input");
   const clearInputButton = $(".clear-input");
   const selfCheckButton = $(".self-check");
@@ -188,6 +226,10 @@
   const copyOutputButton = $(".copy-output");
   const clearOutputButton = $(".clear-output");
   const copyFormatSelect = $(".copy-format");
+  const scoreThresholdInputs = [...shadowRoot.querySelectorAll(".score-threshold")];
+  const totalScoreThresholdInput = $(".total-score-threshold");
+  const scoreThresholdField = $(".score-thresholds");
+  const filterStatus = $(".filter-status");
   const selectAllCheckbox = $(".select-all");
   const metricCheckboxes = [...shadowRoot.querySelectorAll(".metric-choice")];
   const progressBar = $("progress");
@@ -327,42 +369,140 @@
         const result = item.metrics[metric.key];
         if (!result) continue;
 
-        const skills = [...(result.skills || [])]
-          .map(skill => ({
-            ...skill,
-            frequency: Number(skill.frequency),
-            message: String(skill.message)
-              .replace(/\[[012]\]|\[s_[a-z0-9_]+\]/g, "")
-              .trim(),
-          }))
-          .filter(skill => Number.isFinite(skill.frequency));
-        const mainSkills = skills.filter(skill => skill.frequency >= 100);
-        if (mainSkills.length === 0 && skills.length > 0) {
-          mainSkills.push(
-            [...skills].sort(
-              (a, b) => b.frequency - a.frequency ||
-                b.count - a.count ||
-                a.message.localeCompare(b.message)
-            )[0]
-          );
-        }
-
-        const skillSummary = mainSkills.length
-          ? mainSkills.map(skill => {
-            const label = /回避|闪避|躲避|evade|dodge/i.test(skill.message)
-              ? "平A"
-              : skill.message || "未命名技能";
-            return `${label}（${skill.frequency.toFixed(2)}%）`;
-          }).join("、")
-          : "无技能记录";
         lines.push(
           `${metric.label}：评分 ${Number(result.score).toFixed(2)} / 10000` +
-          `；主技能：${skillSummary}`
+          `；主技能：${getMainSkillSummary(result)}`
         );
       }
       lines.push("");
     }
     return lines.join("\n");
+  }
+
+  function getMainSkillSummary(result) {
+    const skills = [...(result.skills || [])]
+      .map(skill => ({
+        ...skill,
+        frequency: Number(skill.frequency),
+        message: String(skill.message)
+          .replace(/\[[012]\]|\[s_[a-z0-9_]+\]/g, "")
+          .trim(),
+      }))
+      .filter(skill => Number.isFinite(skill.frequency));
+    const mainSkills = skills.filter(skill => skill.frequency >= 100);
+    if (mainSkills.length === 0 && skills.length > 0) {
+      mainSkills.push(
+        [...skills].sort(
+          (a, b) => b.frequency - a.frequency ||
+            b.count - a.count ||
+            a.message.localeCompare(b.message)
+        )[0]
+      );
+    }
+    return mainSkills.length
+      ? mainSkills.map(skill => {
+        const label = /回避|闪避|躲避|evade|dodge/i.test(skill.message)
+          ? "平A"
+          : skill.message || "未命名技能";
+        return `${label}（${skill.frequency.toFixed(2)}%）`;
+      }).join("、")
+      : "无技能记录";
+  }
+
+  function getScoreFilteredResults() {
+    const readThreshold = input => {
+      const raw = input.value.trim();
+      const value = Number(raw);
+      return { valid: raw !== "" && Number.isFinite(value), value };
+    };
+    const metricResults = FILTER_METRICS.map(metric => {
+      const threshold = readThreshold(
+        scoreThresholdInputs.find(input => input.dataset.scoreKey === metric.key)
+      );
+      const matches = completedNames
+        .map(item => ({
+          item,
+          score: Number(item.metrics[metric.key]?.score),
+        }))
+        .filter(result => Number.isFinite(result.score) && result.score >= threshold.value)
+        .sort((a, b) => b.score - a.score ||
+          a.item.name.localeCompare(b.item.name));
+      return { metric, threshold: threshold.value, validThreshold: threshold.valid, matches };
+    });
+    const totalThreshold = readThreshold(totalScoreThresholdInput);
+    const completeResults = completedNames
+      .map(item => ({
+        item,
+        totalScore: METRICS.reduce((sum, metric) => {
+          const score = Number(item.metrics[metric.key]?.score);
+          return Number.isFinite(score) ? sum + score : NaN;
+        }, 0),
+      }))
+      .filter(result => Number.isFinite(result.totalScore));
+    const allRoundMatches = completeResults
+      .filter(result => result.totalScore >= totalThreshold.value)
+      .sort((a, b) => b.totalScore - a.totalScore ||
+        a.item.name.localeCompare(b.item.name));
+    const qualifyingNames = new Set([
+      ...metricResults.flatMap(section => section.matches.map(result => result.item.name)),
+      ...allRoundMatches.map(result => result.item.name),
+    ]);
+
+    return {
+      validThreshold: totalThreshold.valid &&
+        metricResults.every(section => section.validThreshold),
+      metricResults,
+      totalThreshold: totalThreshold.value,
+      allRoundMatches,
+      qualifyingCount: qualifyingNames.size,
+      missingCount: completedNames.length - completeResults.length,
+    };
+  }
+
+  function formatScoreFilteredResultsText() {
+    const filtered = getScoreFilteredResults();
+    if (!filtered.validThreshold) {
+      throw new Error("请输入有效的各项评分阈值及四项总分阈值。");
+    }
+    const lines = [
+      "# Tswn批量Formal1 评分榜单",
+      "# 四项评分阈值筛选（任一单项达标即可进入对应榜单）",
+      "",
+    ];
+    for (const { metric, threshold, matches } of filtered.metricResults) {
+      lines.push(`## ${metric.label}（${metric.code}，评分 ≥ ${threshold}）`);
+      matches.forEach(({ item, score }, index) => {
+        const result = item.metrics[metric.key];
+        lines.push(`${index + 1}. 名字：${item.name}`);
+        lines.push(
+          `   ${metric.label}：评分 ${score.toFixed(2)} / 10000` +
+          `；主技能：${getMainSkillSummary(result)}`
+        );
+      });
+      lines.push("");
+    }
+    lines.push(
+      `## 四项全能（pp + pd + qp + qd，总分 ≥ ${filtered.totalThreshold}）`
+    );
+    filtered.allRoundMatches.forEach(({ item, totalScore }, index) => {
+      lines.push(`${index + 1}. 名字：${item.name}`);
+      lines.push(`   四项总分：${totalScore.toFixed(2)} / 40000`);
+      for (const metric of [METRICS[2], METRICS[0], METRICS[3], METRICS[1]]) {
+        const result = item.metrics[metric.key];
+        lines.push(
+          `   ${metric.label}：评分 ${Number(result.score).toFixed(2)} / 10000` +
+          `；主技能：${getMainSkillSummary(result)}`
+        );
+      }
+      lines.push("");
+    });
+    return lines.join("\n");
+  }
+
+  function getSelectedResultsText() {
+    if (copyFormatSelect.value === "concise") return formatConciseResultsText();
+    if (copyFormatSelect.value === "score-filter") return formatScoreFilteredResultsText();
+    return formatResultsText();
   }
 
   function updateProgress(name, metricLabel, metricCompleted = 0) {
@@ -639,10 +779,13 @@
     return element;
   }
 
-  function renderResult(item) {
+  function renderResult(item, totalScore = null) {
     const card = document.createElement("article");
     card.className = "result-card";
     appendText(card, "strong", item.name);
+    if (totalScore !== null) {
+      appendText(card, "span", ` · 四项总分 ${totalScore.toFixed(2)} / 40000`);
+    }
     appendText(card, "span", ` · ${formatDuration(item.elapsedMs)}`);
 
     const table = document.createElement("table");
@@ -694,7 +837,38 @@
       detail.append(skillsTable);
     }
     card.append(detail);
-    resultsElement.append(card);
+    return card;
+  }
+
+  function renderResults() {
+    resultsElement.replaceChildren();
+    if (copyFormatSelect.value === "score-filter") {
+      const filtered = getScoreFilteredResults();
+      scoreThresholdField.hidden = false;
+      filterStatus.textContent = filtered.validThreshold
+        ? `${filtered.qualifyingCount} 个名字至少达到一项阈值；四项全能榜另按总分筛选；缺少完整四项评分 ${filtered.missingCount} 项。`
+        : "请为四项评分和总分输入有效阈值。";
+      for (const { metric, threshold, matches } of filtered.metricResults) {
+        appendText(resultsElement, "h3", `${metric.label}（${metric.code}，评分 ≥ ${threshold}）`);
+        for (const { item } of matches) {
+          resultsElement.append(renderResult(item));
+        }
+      }
+      appendText(
+        resultsElement,
+        "h3",
+        `四项全能（pp + pd + qp + qd，总分 ≥ ${filtered.totalThreshold}）`
+      );
+      for (const { item, totalScore } of filtered.allRoundMatches) {
+        resultsElement.append(renderResult(item, totalScore));
+      }
+      return;
+    }
+    scoreThresholdField.hidden = true;
+    filterStatus.textContent = "";
+    for (const item of completedNames) {
+      resultsElement.append(renderResult(item));
+    }
   }
 
   function terminateWorker() {
@@ -727,12 +901,13 @@
     totalSimulations = names.length * selectedMetrics.length * RUNS_PER_METRIC;
     runStartedAt = performance.now();
     completedNames = [];
-    resultsElement.replaceChildren();
+    renderResults();
     progressBar.value = 0;
     input.disabled = true;
     startButton.disabled = true;
     pasteInputButton.disabled = true;
     clearInputButton.disabled = true;
+    importFileButton.disabled = true;
     selectAllCheckbox.disabled = true;
     metricCheckboxes.forEach(checkbox => { checkbox.disabled = true; });
     pauseButton.disabled = false;
@@ -754,7 +929,7 @@
         }
         item.elapsedMs = performance.now() - item.startedAt;
         completedNames.push(item);
-        renderResult(item);
+        renderResults();
         updateProgress();
       }
       if (stopRequested) {
@@ -791,6 +966,7 @@
       paused = false;
       input.disabled = false;
       startButton.disabled = false;
+      importFileButton.disabled = false;
       pasteInputButton.disabled = false;
       clearInputButton.disabled = false;
       selectAllCheckbox.disabled = false;
@@ -805,6 +981,29 @@
   }
 
   startButton.addEventListener("click", startRun);
+  importFileButton.addEventListener("click", () => inputFile.click());
+  inputFile.addEventListener("change", async () => {
+    const file = inputFile.files?.[0];
+    if (!file) return;
+    try {
+      input.value = await file.text();
+      setStatus(`已导入 ${file.name}，内容可继续编辑。`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setStatus(`TXT 导入失败：${message}`);
+    } finally {
+      inputFile.value = "";
+    }
+  });
+  copyFormatSelect.addEventListener("change", renderResults);
+  scoreThresholdInputs.forEach(thresholdInput => {
+    thresholdInput.addEventListener("input", () => {
+      if (copyFormatSelect.value === "score-filter") renderResults();
+    });
+  });
+  totalScoreThresholdInput.addEventListener("input", () => {
+    if (copyFormatSelect.value === "score-filter") renderResults();
+  });
   selectAllCheckbox.addEventListener("change", () => {
     metricCheckboxes.forEach(checkbox => {
       checkbox.checked = selectAllCheckbox.checked;
@@ -860,15 +1059,20 @@
     }
   });
   exportButton.addEventListener("click", () => {
-    const blob = new Blob([formatResultsText()], {
-      type: "text/plain;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "tswn-batch-score.txt";
-    link.click();
-    URL.revokeObjectURL(url);
+    try {
+      const blob = new Blob([getSelectedResultsText()], {
+        type: "text/plain;charset=utf-8",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "tswn-batch-score.txt";
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setStatus(`TXT 导出失败：${message}`);
+    }
   });
   copyOutputButton.addEventListener("click", async () => {
     if (!navigator.clipboard?.writeText) {
@@ -876,10 +1080,9 @@
       return;
     }
     try {
-      const isConcise = copyFormatSelect.value === "concise";
-      const text = isConcise ? formatConciseResultsText() : formatResultsText();
+      const text = getSelectedResultsText();
       await navigator.clipboard.writeText(text);
-      setStatus(`评分结果 TXT（${isConcise ? "精简" : "详细"}）已复制到剪贴板。`);
+      setStatus("评分结果 TXT 已复制到剪贴板。");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setStatus(`复制失败：${message}。请检查浏览器剪贴板权限。`);
@@ -889,7 +1092,7 @@
     completedNames = [];
     completedSimulations = 0;
     totalSimulations = 0;
-    resultsElement.replaceChildren();
+    renderResults();
     progressBar.value = 0;
     exportButton.disabled = true;
     copyOutputButton.disabled = true;
