@@ -1,0 +1,906 @@
+// ==UserScript==
+// @name         Tswn批量Formal1
+// @namespace    local.tswn.batch-score
+// @version      2.0.1
+// @description  TSWN 名单批量 Formal 评分工具
+// @include      https://shenjack.top:10007/static/tswn/examples/show.html*
+// @run-at       document-idle
+// @inject-into  page
+// @grant        none
+// ==/UserScript==
+
+(() => {
+  "use strict";
+
+  const PANEL_ID = "tswn-batch-score-panel";
+  const VERSION = "2.0.1";
+  const existingPanel = document.getElementById(PANEL_ID);
+  if (existingPanel?.dataset.version === VERSION) return;
+  existingPanel?.remove();
+
+  const PAGE_BASE = new URL(".", location.href).href;
+  const METRICS = [
+    { key: "normalDuel", label: "普通单挑", enhanced: false, duel: true },
+    { key: "enhancedDuel", label: "强化单挑", enhanced: true, duel: true },
+    { key: "normalScore", label: "普通综合", enhanced: false, duel: false },
+    { key: "enhancedScore", label: "强化综合", enhanced: true, duel: false },
+  ];
+  const RUNS_PER_METRIC = 10000;
+  const CANCELLED = "批量评分已停止";
+
+  const style = document.createElement("style");
+  style.textContent = `
+    #${PANEL_ID} {
+      position: relative; width: 100%; max-height: calc(94vh - 24px);
+      display: flex; flex-direction: column; gap: 8px;
+      overflow-x: hidden; overflow-y: auto;
+      padding: 14px; border: 1px solid #64748b; border-radius: 10px;
+      background: #0f172a; color: #e2e8f0; box-shadow: 0 8px 32px #0008;
+      font: 14px/1.45 system-ui, sans-serif;
+    }
+    @media (min-width: 720px) {
+      #${PANEL_ID} { font-size: 15px; }
+    }
+    #${PANEL_ID} * { box-sizing: border-box; }
+    #${PANEL_ID} h2 { margin: 0; font-size: 17px; }
+    #${PANEL_ID} p { margin: 0; color: #cbd5e1; }
+    #${PANEL_ID} textarea {
+      width: 100%; min-height: 100px; resize: vertical; padding: 8px;
+      flex: 0 0 auto;
+      color: #e2e8f0; background: #1e293b; border: 1px solid #475569;
+      border-radius: 6px; font: 13px/1.45 ui-monospace, monospace;
+    }
+    #${PANEL_ID} button.start-button {
+      appearance: none; -webkit-appearance: none;
+      display: inline-flex; visibility: visible;
+      flex: 0 0 auto; width: auto; min-height: 36px; padding: 7px 10px;
+      align-items: center; justify-content: center;
+      border: 2px solid #86efac; border-radius: 7px;
+      background: #15803d; color: white; font-size: 14px; font-weight: 700;
+    }
+    #${PANEL_ID} .input-actions,
+    #${PANEL_ID} .output-actions,
+    #${PANEL_ID} .metric-options {
+      display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 6px;
+    }
+    #${PANEL_ID} .metric-options {
+      padding: 8px; border: 1px solid #334155; border-radius: 6px;
+      background: #1e293b;
+    }
+    #${PANEL_ID} .metric-options label {
+      display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+    }
+    #${PANEL_ID} .metric-options input { accent-color: #22c55e; }
+    #${PANEL_ID} .output-toolbar {
+      display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: 8px;
+    }
+    #${PANEL_ID} .diagnostics {
+      flex: 0 0 auto; max-height: 180px; overflow: auto; margin: 0;
+      padding: 8px; border: 1px solid #475569; border-radius: 6px;
+      background: #1e293b; color: #e2e8f0;
+      font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap;
+    }
+    #${PANEL_ID} .diagnostics[hidden] { display: none !important; }
+    #${PANEL_ID} .actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 6px; }
+    #${PANEL_ID} button {
+      border: 0; border-radius: 5px; padding: 7px 10px; cursor: pointer;
+      color: white; background: #2563eb; font: inherit;
+    }
+    #${PANEL_ID} button.secondary { background: #475569; }
+    #${PANEL_ID} button.stop { background: #b91c1c; }
+    #${PANEL_ID} button:disabled { opacity: .5; cursor: not-allowed; }
+    #${PANEL_ID} select.copy-format {
+      min-height: 34px; padding: 6px 8px; border: 1px solid #64748b;
+      border-radius: 5px; background: #1e293b; color: #e2e8f0;
+      font: inherit;
+    }
+    #${PANEL_ID} progress { width: 100%; height: 12px; }
+    #${PANEL_ID} progress,
+    #${PANEL_ID} .status { flex: 0 0 auto; }
+    #${PANEL_ID} .status { min-height: 1.4em; overflow-wrap: anywhere; }
+    #${PANEL_ID} .results {
+      flex: 1 0 80px; min-height: 80px; overflow: auto;
+      border-top: 1px solid #334155; padding-top: 8px;
+    }
+    #${PANEL_ID} .result-card {
+      margin: 0 0 10px; padding: 8px; border: 1px solid #334155; border-radius: 6px;
+    }
+    #${PANEL_ID} table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+    #${PANEL_ID} th, #${PANEL_ID} td {
+      padding: 5px; border-bottom: 1px solid #334155; text-align: left;
+      vertical-align: top; overflow-wrap: anywhere;
+    }
+    #${PANEL_ID} th { color: #93c5fd; }
+    #${PANEL_ID} details { margin-top: 6px; }
+    #${PANEL_ID} .close { position: absolute; top: 8px; right: 8px; }
+    #${PANEL_ID} .hint { font-size: 12px; }
+  `;
+
+  const panel = document.createElement("section");
+  panel.id = PANEL_ID;
+  panel.dataset.version = VERSION;
+  panel.style.setProperty("all", "initial", "important");
+  panel.style.setProperty("position", "fixed", "important");
+  panel.style.setProperty("z-index", "2147483647", "important");
+  panel.style.setProperty("top", "12px", "important");
+  panel.style.setProperty("right", "12px", "important");
+  panel.style.setProperty("width", "min(860px, calc(100vw - 24px))", "important");
+  panel.style.setProperty("max-height", "94vh", "important");
+  panel.style.setProperty("display", "block", "important");
+  panel.style.setProperty("visibility", "visible", "important");
+  panel.style.setProperty("pointer-events", "auto", "important");
+  const shadowRoot = panel.attachShadow({ mode: "open" });
+  shadowRoot.append(style);
+  const panelContent = document.createElement("section");
+  panelContent.id = PANEL_ID;
+  panelContent.dataset.version = VERSION;
+  panelContent.innerHTML = `
+    <button class="close secondary" type="button" title="关闭面板">关闭</button>
+    <h2>Tswn批量Formal1</h2>
+    <p class="hint">每行一个名字/号码。勾选要计算的评分项目；每项固定 10,000 场，串行计算。</p>
+    <textarea aria-label="每行一个名字或号码" placeholder="例如：&#10;12345&#10;67890"></textarea>
+    <div class="metric-options" role="group" aria-label="选择要计算的评分项目">
+      <label><input class="select-all" type="checkbox" checked> 全选四项</label>
+      ${METRICS.map(metric =>
+        `<label><input class="metric-choice" type="checkbox" value="${metric.key}" checked> ${metric.label}</label>`
+      ).join("")}
+    </div>
+    <div class="input-actions">
+      <button class="paste-input secondary" type="button">粘贴输入</button>
+      <button class="clear-input secondary" type="button">清空输入</button>
+      <button class="self-check secondary" type="button">运行自检</button>
+    </div>
+    <div class="actions">
+      <button class="start-button" type="button">▶ 开始批量评分</button>
+      <button class="pause secondary" type="button" disabled>暂停</button>
+      <button class="stop" type="button" disabled>停止</button>
+      <button class="export secondary" type="button" disabled>下载 TXT</button>
+    </div>
+    <progress max="1" value="0"></progress>
+    <p class="status" role="status">就绪</p>
+    <pre class="diagnostics" hidden></pre>
+    <div class="output-toolbar">
+      <strong>评分结果</strong>
+      <div class="output-actions">
+        <select class="copy-format" aria-label="复制结果 TXT 格式">
+          <option value="detailed">详细</option>
+          <option value="concise">精简</option>
+        </select>
+        <button class="copy-output secondary" type="button" disabled>复制结果 TXT</button>
+        <button class="clear-output secondary" type="button" disabled>清除结果</button>
+      </div>
+    </div>
+    <div class="results" aria-live="polite"></div>
+  `;
+  shadowRoot.append(panelContent);
+  document.documentElement.append(panel);
+
+  const $ = selector => shadowRoot.querySelector(selector);
+  const input = $("textarea");
+  const startButton = $(".start-button");
+  const pasteInputButton = $(".paste-input");
+  const clearInputButton = $(".clear-input");
+  const selfCheckButton = $(".self-check");
+  const pauseButton = $(".pause");
+  const stopButton = $(".stop");
+  const exportButton = $(".export");
+  const copyOutputButton = $(".copy-output");
+  const clearOutputButton = $(".clear-output");
+  const copyFormatSelect = $(".copy-format");
+  const selectAllCheckbox = $(".select-all");
+  const metricCheckboxes = [...shadowRoot.querySelectorAll(".metric-choice")];
+  const progressBar = $("progress");
+  const status = $(".status");
+  const diagnostics = $(".diagnostics");
+  const resultsElement = $(".results");
+
+  const workerSource = `
+    import { runScoreTest } from ${JSON.stringify(PAGE_BASE + "show-score-test.js")};
+    import { ensureApi } from ${JSON.stringify(PAGE_BASE + "show-wasm.js")};
+    let apiPromise;
+    self.onmessage = async ({ data }) => {
+      try {
+        if (data.type === "ready-check") {
+          self.postMessage({ type: "ready", jobId: data.jobId });
+          return;
+        }
+        if (!apiPromise) {
+          const info = { textContent: "" };
+          apiPromise = ensureApi(info, info, info);
+        }
+        const api = await apiPromise;
+        if (data.type === "self-check") {
+          if (typeof api.ScoreTestSession !== "function") {
+            throw new Error("WASM 未导出 ScoreTestSession");
+          }
+          const session = new api.ScoreTestSession("TSWN 自检", false);
+          try {
+            session.step(1);
+            const progress = session.progress();
+            if (progress.completed < 1 || !Number.isFinite(progress.score)) {
+              throw new Error("WASM 评分会话未返回有效结果");
+            }
+            self.postMessage({
+              type: "self-check-result",
+              jobId: data.jobId,
+              completed: progress.completed,
+              score: progress.score,
+            });
+          } finally {
+            session.free();
+          }
+          return;
+        }
+        runScoreTest(api, data.scoreInput, progress => {
+          self.postMessage({ type: "checkpoint", jobId: data.jobId, progress });
+        });
+      } catch (error) {
+        self.postMessage({
+          type: "error",
+          jobId: data.jobId,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    };
+  `;
+
+  let running = false;
+  let paused = false;
+  let stopRequested = false;
+  let worker = null;
+  let workerUrl = null;
+  let workerFailure = null;
+  let currentJob = null;
+  let jobSequence = 0;
+  let completedSimulations = 0;
+  let totalSimulations = 0;
+  let runStartedAt = 0;
+  let completedNames = [];
+
+  function formatDuration(milliseconds) {
+    return `${(milliseconds / 1000).toFixed(2)} 秒`;
+  }
+
+  function setStatus(message) {
+    status.textContent = message;
+  }
+
+  function getSelectedMetrics() {
+    const selectedKeys = new Set(
+      metricCheckboxes.filter(checkbox => checkbox.checked).map(checkbox => checkbox.value)
+    );
+    return METRICS.filter(metric => selectedKeys.has(metric.key));
+  }
+
+  function updateSelectAllCheckbox() {
+    const selectedCount = metricCheckboxes.filter(checkbox => checkbox.checked).length;
+    selectAllCheckbox.checked = selectedCount === metricCheckboxes.length;
+    selectAllCheckbox.indeterminate = selectedCount > 0 &&
+      selectedCount < metricCheckboxes.length;
+  }
+
+  function formatResultsText() {
+    const lines = [
+      "Tswn批量Formal1 评分结果",
+      `站点：${location.origin}`,
+      `导出时间：${new Date().toLocaleString()}`,
+      "",
+    ];
+    for (const item of completedNames) {
+      lines.push(`名字：${item.name}`);
+      lines.push(`本项耗时：${formatDuration(item.elapsedMs)}`);
+      for (const metric of METRICS) {
+        const result = item.metrics[metric.key];
+        if (!result) continue;
+        lines.push(
+          `${metric.label}：${Number(result.score).toFixed(2)} / 10000` +
+          `；胜场 ${Number(result.wins).toLocaleString()}` +
+          `；截断 ${Number(result.truncated || 0).toLocaleString()}` +
+          `；评分耗时 ${formatDuration(result.elapsedMs)}`
+        );
+        const skills = [...(result.skills || [])].sort(
+          (a, b) => b.count - a.count || a.message.localeCompare(b.message)
+        );
+        for (const skill of skills) {
+          const label = String(skill.message)
+            .replace(/\[[012]\]|\[s_[a-z0-9_]+\]/g, "")
+            .trim();
+          lines.push(`  - ${label}：${Number(skill.count).toLocaleString()} 次（${Number(skill.frequency).toFixed(2)}%）`);
+        }
+      }
+      lines.push("");
+    }
+    return lines.join("\n");
+  }
+
+  function formatConciseResultsText() {
+    const lines = [
+      "Tswn批量Formal1 评分结果（精简）",
+      `站点：${location.origin}`,
+      `导出时间：${new Date().toLocaleString()}`,
+      "",
+    ];
+    for (const item of completedNames) {
+      lines.push(`名字：${item.name}`);
+      for (const metric of METRICS) {
+        const result = item.metrics[metric.key];
+        if (!result) continue;
+
+        const skills = [...(result.skills || [])]
+          .map(skill => ({
+            ...skill,
+            frequency: Number(skill.frequency),
+            message: String(skill.message)
+              .replace(/\[[012]\]|\[s_[a-z0-9_]+\]/g, "")
+              .trim(),
+          }))
+          .filter(skill => Number.isFinite(skill.frequency));
+        const mainSkills = skills.filter(skill => skill.frequency >= 100);
+        if (mainSkills.length === 0 && skills.length > 0) {
+          mainSkills.push(
+            [...skills].sort(
+              (a, b) => b.frequency - a.frequency ||
+                b.count - a.count ||
+                a.message.localeCompare(b.message)
+            )[0]
+          );
+        }
+
+        const skillSummary = mainSkills.length
+          ? mainSkills.map(skill => {
+            const label = /回避|闪避|躲避|evade|dodge/i.test(skill.message)
+              ? "平A"
+              : skill.message || "未命名技能";
+            return `${label}（${skill.frequency.toFixed(2)}%）`;
+          }).join("、")
+          : "无技能记录";
+        lines.push(
+          `${metric.label}：评分 ${Number(result.score).toFixed(2)} / 10000` +
+          `；主技能：${skillSummary}`
+        );
+      }
+      lines.push("");
+    }
+    return lines.join("\n");
+  }
+
+  function updateProgress(name, metricLabel, metricCompleted = 0) {
+    const percent = totalSimulations
+      ? completedSimulations * 100 / totalSimulations
+      : 0;
+    progressBar.value = percent / 100;
+    const elapsed = performance.now() - runStartedAt;
+    const current = name
+      ? ` | 当前：${name} · ${metricLabel} ${metricCompleted}/${RUNS_PER_METRIC}`
+      : "";
+    setStatus(
+      `${percent.toFixed(1)}% · ${completedSimulations.toLocaleString()}/` +
+      `${totalSimulations.toLocaleString()} 场 · 已用 ${formatDuration(elapsed)}${current}`
+    );
+  }
+
+  function createWorker() {
+    workerFailure = null;
+    workerUrl = URL.createObjectURL(
+      new Blob([workerSource], { type: "text/javascript" })
+    );
+    worker = new Worker(workerUrl, { type: "module" });
+    let readyTimer;
+    let resolveReady;
+    let rejectReady;
+    const readyPromise = new Promise((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+    const failReadiness = error => {
+      if (!rejectReady) return;
+      clearTimeout(readyTimer);
+      const reject = rejectReady;
+      resolveReady = null;
+      rejectReady = null;
+      reject(error);
+    };
+    worker.onmessage = ({ data }) => {
+      if (data.type === "ready") {
+        if (!resolveReady) return;
+        clearTimeout(readyTimer);
+        const resolve = resolveReady;
+        resolveReady = null;
+        rejectReady = null;
+        resolve();
+        return;
+      }
+      if (!currentJob || data.jobId !== currentJob.id) return;
+      if (data.type === "error") {
+        const job = currentJob;
+        currentJob = null;
+        job.reject(new Error(data.message));
+        return;
+      }
+      if (data.type !== "checkpoint") return;
+
+      const progress = data.progress;
+      const delta = progress.completed - currentJob.lastCompleted;
+      currentJob.lastCompleted = progress.completed;
+      completedSimulations += delta;
+      updateProgress(currentJob.name, currentJob.metric.label, progress.completed);
+      if (progress.done) {
+        const job = currentJob;
+        currentJob = null;
+        job.resolve({ ...progress, elapsedMs: performance.now() - job.startedAt });
+      }
+    };
+    worker.onerror = event => {
+      const error = new Error(event.message || "评分 Worker 运行失败");
+      workerFailure = error;
+      failReadiness(error);
+      if (!currentJob) {
+        if (running && !stopRequested) {
+          setStatus(`评分 Worker 出错：${error.message}`);
+        }
+        return;
+      }
+      const job = currentJob;
+      currentJob = null;
+      job.reject(error);
+    };
+    worker.onmessageerror = () => {
+      const error = new Error("无法读取后台评分结果");
+      workerFailure = error;
+      failReadiness(error);
+      if (!currentJob) return;
+      const job = currentJob;
+      currentJob = null;
+      job.reject(error);
+    };
+    readyTimer = setTimeout(
+      () => failReadiness(new Error("评分 Worker 初始化超时")),
+      10000
+    );
+    try {
+      worker.postMessage({ type: "ready-check", jobId: "worker-ready" });
+    } catch (error) {
+      failReadiness(error);
+    }
+    return readyPromise;
+  }
+
+  function inspectButton(button, label) {
+    if (!button || !button.isConnected) {
+      return { ok: false, detail: `${label}：按钮不存在或已脱离页面` };
+    }
+    const rect = button.getBoundingClientRect();
+    const css = getComputedStyle(button);
+    const inViewport = rect.width > 0 && rect.height > 0 &&
+      rect.bottom > 0 && rect.right > 0 &&
+      rect.top < innerHeight && rect.left < innerWidth;
+    const visible = css.display !== "none" && css.visibility !== "hidden" &&
+      Number(css.opacity) > 0 && inViewport;
+    const root = button.getRootNode();
+    const hitTarget = inViewport
+      ? (root.elementFromPoint?.(
+        Math.min(Math.max(rect.left + rect.width / 2, 0), innerWidth - 1),
+        Math.min(Math.max(rect.top + rect.height / 2, 0), innerHeight - 1)
+      ) ?? document.elementFromPoint(
+        Math.min(Math.max(rect.left + rect.width / 2, 0), innerWidth - 1),
+        Math.min(Math.max(rect.top + rect.height / 2, 0), innerHeight - 1)
+      ))
+      : null;
+    const receivesClicks = css.pointerEvents !== "none" &&
+      (!hitTarget || button.contains(hitTarget) || hitTarget === panel);
+    const ok = visible && receivesClicks && !button.disabled;
+    return {
+      ok,
+      detail: `${label}：${ok ? "通过" : "异常"}（显示=${visible}，可点击=${receivesClicks}，禁用=${button.disabled}）`,
+    };
+  }
+
+  function testScoringWorker() {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(
+        new Blob([workerSource], { type: "text/javascript" })
+      );
+      let testWorker;
+      let timeout;
+      let settled = false;
+      const cleanup = () => {
+        if (timeout) clearTimeout(timeout);
+        if (testWorker) testWorker.terminate();
+        URL.revokeObjectURL(url);
+      };
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        callback(value);
+      };
+      try {
+        testWorker = new Worker(url, { type: "module" });
+        testWorker.onmessage = ({ data }) => {
+          if (data.jobId !== "self-check") return;
+          if (data.type === "self-check-result") {
+            finish(resolve, data);
+          } else if (data.type === "error") {
+            finish(reject, new Error(data.message));
+          }
+        };
+        testWorker.onerror = event => {
+          finish(reject, new Error(event.message || "Worker 模块加载失败"));
+        };
+        testWorker.onmessageerror = () => {
+          finish(reject, new Error("无法读取 Worker 自检结果"));
+        };
+        timeout = setTimeout(
+          () => finish(reject, new Error("自检超时（30 秒）")),
+          30000
+        );
+        testWorker.postMessage({ type: "self-check", jobId: "self-check" });
+      } catch (error) {
+        finish(reject, error);
+      }
+    });
+  }
+
+  async function runSelfCheck() {
+    if (running) {
+      setStatus("请先停止评分任务，再运行自检。");
+      return;
+    }
+    selfCheckButton.disabled = true;
+    diagnostics.hidden = false;
+    diagnostics.textContent = "正在检查面板按钮、点击处理和评分 Worker/WASM…";
+    const checks = [
+      inspectButton(startButton, "开始按钮"),
+      inspectButton(pasteInputButton, "粘贴按钮"),
+      inspectButton(selfCheckButton, "自检按钮"),
+    ];
+
+    const originalInput = input.value;
+    try {
+      input.value = "";
+      startButton.click();
+      const startHandlerWorks = status.textContent === "请先输入至少一个名字/号码。";
+      checks.push({
+        ok: startHandlerWorks,
+        detail: `开始按钮点击处理：${startHandlerWorks ? "通过" : "未触发"}`,
+      });
+    } finally {
+      input.value = originalInput;
+    }
+
+    const clipboardAvailable = Boolean(
+      navigator.clipboard?.readText && navigator.clipboard?.writeText
+    );
+    checks.push({
+      ok: true,
+      detail: `剪贴板 API：${clipboardAvailable ? "可用（仍需浏览器授权）" : "不可用，请用系统粘贴/复制"}`,
+    });
+
+    try {
+      const result = await testScoringWorker();
+      checks.push({
+        ok: true,
+        detail: `Worker + WASM 评分会话：通过（已完成 ${result.completed} 场试算）`,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      checks.push({ ok: false, detail: `Worker + WASM 评分会话：失败（${message}）` });
+    } finally {
+      selfCheckButton.disabled = false;
+    }
+
+    const passed = checks.filter(check => check.ok).length;
+    diagnostics.textContent = checks.map(check =>
+      `${check.ok ? "✓" : "✗"} ${check.detail}`
+    ).join("\n");
+    setStatus(`自检完成：${passed}/${checks.length} 项通过。请查看下方自检详情。`);
+  }
+
+  function runMetric(name, metric) {
+    return new Promise((resolve, reject) => {
+      if (workerFailure) {
+        reject(workerFailure);
+        return;
+      }
+      const id = ++jobSequence;
+      currentJob = {
+        id, name, metric, resolve, reject, lastCompleted: 0,
+        startedAt: performance.now(),
+      };
+      const names = metric.duel ? `${name}\n${name}` : name;
+      worker.postMessage({
+        jobId: id,
+        scoreInput: { input: names, enhanced: metric.enhanced },
+      });
+    });
+  }
+
+  function waitUntilResumed() {
+    return new Promise((resolve, reject) => {
+      const check = () => {
+        if (stopRequested) {
+          reject(new Error(CANCELLED));
+        } else if (!paused) {
+          resolve();
+        } else {
+          setTimeout(check, 100);
+        }
+      };
+      check();
+    });
+  }
+
+  function appendText(parent, tag, text, className) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    element.textContent = text;
+    parent.append(element);
+    return element;
+  }
+
+  function renderResult(item) {
+    const card = document.createElement("article");
+    card.className = "result-card";
+    appendText(card, "strong", item.name);
+    appendText(card, "span", ` · ${formatDuration(item.elapsedMs)}`);
+
+    const table = document.createElement("table");
+    const head = document.createElement("tr");
+    for (const text of ["项目", "评分 / 10000", "胜场", "截断场次"]) {
+      appendText(head, "th", text);
+    }
+    table.append(head);
+    const availableMetrics = METRICS.filter(metric => item.metrics[metric.key]);
+    for (const metric of availableMetrics) {
+      const result = item.metrics[metric.key];
+      const row = document.createElement("tr");
+      appendText(row, "td", metric.label);
+      appendText(row, "td", Number(result.score).toFixed(2));
+      appendText(row, "td", Number(result.wins).toLocaleString());
+      appendText(row, "td", Number(result.truncated || 0).toLocaleString());
+      table.append(row);
+    }
+    card.append(table);
+
+    const detail = document.createElement("details");
+    appendText(detail, "summary", `查看 ${availableMetrics.length} 项完整战斗动作统计`);
+    for (const metric of availableMetrics) {
+      const result = item.metrics[metric.key];
+      appendText(
+        detail,
+        "h3",
+        `${metric.label} · ${Number(result.score).toFixed(2)} / 10000 · ` +
+        `胜 ${Number(result.wins).toLocaleString()} · ` +
+        `耗时 ${formatDuration(result.elapsedMs)}`
+      );
+      if (result.truncated) {
+        appendText(detail, "p", `回合上限截断：${result.truncated} 场（计入总场数，不记胜）`);
+      }
+      const skillsTable = document.createElement("table");
+      const skillsHead = document.createElement("tr");
+      for (const text of ["技能/动作", "次数", "频率"]) appendText(skillsHead, "th", text);
+      skillsTable.append(skillsHead);
+      const skills = [...(result.skills || [])].sort(
+        (a, b) => b.count - a.count || a.message.localeCompare(b.message)
+      );
+      for (const skill of skills) {
+        const row = document.createElement("tr");
+        appendText(row, "td", String(skill.message).replace(/\[[012]\]|\[s_[a-z0-9_]+\]/g, "").trim());
+        appendText(row, "td", Number(skill.count).toLocaleString());
+        appendText(row, "td", `${Number(skill.frequency).toFixed(2)}%`);
+        skillsTable.append(row);
+      }
+      detail.append(skillsTable);
+    }
+    card.append(detail);
+    resultsElement.append(card);
+  }
+
+  function terminateWorker() {
+    if (worker) worker.terminate();
+    worker = null;
+    if (workerUrl) URL.revokeObjectURL(workerUrl);
+    workerUrl = null;
+  }
+
+  async function startRun() {
+    if (running) return;
+    const names = input.value
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean);
+    if (!names.length) {
+      setStatus("请先输入至少一个名字/号码。");
+      return;
+    }
+    const selectedMetrics = getSelectedMetrics();
+    if (!selectedMetrics.length) {
+      setStatus("请至少勾选一项评分项目。");
+      return;
+    }
+
+    running = true;
+    paused = false;
+    stopRequested = false;
+    completedSimulations = 0;
+    totalSimulations = names.length * selectedMetrics.length * RUNS_PER_METRIC;
+    runStartedAt = performance.now();
+    completedNames = [];
+    resultsElement.replaceChildren();
+    progressBar.value = 0;
+    input.disabled = true;
+    startButton.disabled = true;
+    pasteInputButton.disabled = true;
+    clearInputButton.disabled = true;
+    selectAllCheckbox.disabled = true;
+    metricCheckboxes.forEach(checkbox => { checkbox.disabled = true; });
+    pauseButton.disabled = false;
+    stopButton.disabled = false;
+    exportButton.disabled = true;
+    copyOutputButton.disabled = true;
+    clearOutputButton.disabled = true;
+    pauseButton.textContent = "暂停";
+
+    try {
+      await createWorker();
+      for (const name of names) {
+        if (stopRequested) break;
+        const item = { name, metrics: {}, startedAt: performance.now() };
+        for (const metric of selectedMetrics) {
+          await waitUntilResumed();
+          const result = await runMetric(name, metric);
+          item.metrics[metric.key] = result;
+        }
+        item.elapsedMs = performance.now() - item.startedAt;
+        completedNames.push(item);
+        renderResult(item);
+        updateProgress();
+      }
+      if (stopRequested) {
+        setStatus(
+          `已停止 · 已完成 ${completedNames.length}/${names.length} 个名字 · ` +
+          `已用 ${formatDuration(performance.now() - runStartedAt)}`
+        );
+      } else {
+        progressBar.value = 1;
+        setStatus(
+          `全部完成 · ${completedNames.length} 个名字 · ` +
+          `共 ${totalSimulations.toLocaleString()} 场 · ` +
+          `总用时 ${formatDuration(performance.now() - runStartedAt)} · ` +
+          `${new Date().toLocaleString()}`
+        );
+      }
+    } catch (error) {
+      if (error.message === CANCELLED || stopRequested) {
+        setStatus(
+          `已停止 · 已完成 ${completedNames.length}/${names.length} 个名字 · ` +
+          `已用 ${formatDuration(performance.now() - runStartedAt)}`
+        );
+      } else {
+        setStatus(`评分失败：${error.message}`);
+      }
+    } finally {
+      terminateWorker();
+      if (currentJob) {
+        const job = currentJob;
+        currentJob = null;
+        job.reject(new Error(CANCELLED));
+      }
+      running = false;
+      paused = false;
+      input.disabled = false;
+      startButton.disabled = false;
+      pasteInputButton.disabled = false;
+      clearInputButton.disabled = false;
+      selectAllCheckbox.disabled = false;
+      metricCheckboxes.forEach(checkbox => { checkbox.disabled = false; });
+      pauseButton.disabled = true;
+      stopButton.disabled = true;
+      pauseButton.textContent = "暂停";
+      exportButton.disabled = completedNames.length === 0;
+      copyOutputButton.disabled = completedNames.length === 0;
+      clearOutputButton.disabled = completedNames.length === 0;
+    }
+  }
+
+  startButton.addEventListener("click", startRun);
+  selectAllCheckbox.addEventListener("change", () => {
+    metricCheckboxes.forEach(checkbox => {
+      checkbox.checked = selectAllCheckbox.checked;
+    });
+    updateSelectAllCheckbox();
+  });
+  metricCheckboxes.forEach(checkbox => {
+    checkbox.addEventListener("change", updateSelectAllCheckbox);
+  });
+  selfCheckButton.addEventListener("click", runSelfCheck);
+  pasteInputButton.addEventListener("click", async () => {
+    if (!navigator.clipboard?.readText) {
+      setStatus("浏览器不支持读取剪贴板；请检查权限或使用系统粘贴。");
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) {
+        setStatus("剪贴板中没有文本内容。");
+        return;
+      }
+      const start = input.selectionStart ?? input.value.length;
+      const end = input.selectionEnd ?? start;
+      input.value = input.value.slice(0, start) + text + input.value.slice(end);
+      input.focus();
+      input.setSelectionRange(start + text.length, start + text.length);
+      setStatus("已在光标处粘贴剪贴板文本。");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setStatus(`粘贴失败：${message}。请检查浏览器剪贴板权限，或使用系统粘贴。`);
+    }
+  });
+  clearInputButton.addEventListener("click", () => {
+    input.value = "";
+    input.focus();
+    setStatus("输入内容已清空。");
+  });
+  pauseButton.addEventListener("click", () => {
+    if (!running) return;
+    paused = !paused;
+    pauseButton.textContent = paused ? "继续" : "暂停";
+    if (paused) setStatus("已请求暂停；当前 10,000 场计算结束后暂停。");
+  });
+  stopButton.addEventListener("click", () => {
+    if (!running) return;
+    stopRequested = true;
+    paused = false;
+    terminateWorker();
+    if (currentJob) {
+      const job = currentJob;
+      currentJob = null;
+      job.reject(new Error(CANCELLED));
+    }
+  });
+  exportButton.addEventListener("click", () => {
+    const blob = new Blob([formatResultsText()], {
+      type: "text/plain;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "tswn-batch-score.txt";
+    link.click();
+    URL.revokeObjectURL(url);
+  });
+  copyOutputButton.addEventListener("click", async () => {
+    if (!navigator.clipboard?.writeText) {
+      setStatus("浏览器不支持写入剪贴板；请使用“下载 TXT”。");
+      return;
+    }
+    try {
+      const isConcise = copyFormatSelect.value === "concise";
+      const text = isConcise ? formatConciseResultsText() : formatResultsText();
+      await navigator.clipboard.writeText(text);
+      setStatus(`评分结果 TXT（${isConcise ? "精简" : "详细"}）已复制到剪贴板。`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setStatus(`复制失败：${message}。请检查浏览器剪贴板权限。`);
+    }
+  });
+  clearOutputButton.addEventListener("click", () => {
+    completedNames = [];
+    completedSimulations = 0;
+    totalSimulations = 0;
+    resultsElement.replaceChildren();
+    progressBar.value = 0;
+    exportButton.disabled = true;
+    copyOutputButton.disabled = true;
+    clearOutputButton.disabled = true;
+    setStatus("评分结果已清除。");
+  });
+  $(".close").addEventListener("click", () => {
+    if (running) {
+      setStatus("请先停止当前批量任务，再关闭面板。");
+      return;
+    }
+    panel.remove();
+  });
+})();
