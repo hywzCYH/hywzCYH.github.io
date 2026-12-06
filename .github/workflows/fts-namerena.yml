@@ -20,65 +20,65 @@ jobs:
       matrix:
         include:
           - id: 1
-            start: '500000000000'
-            end: '514999999999'
+            start: '800000000000'
+            end: '819999999999'
           - id: 2
-            start: '515000000000'
-            end: '529999999999'
+            start: '820000000000'
+            end: '839999999999'
           - id: 3
-            start: '530000000000'
-            end: '544999999999'
+            start: '840000000000'
+            end: '859999999999'
           - id: 4
-            start: '545000000000'
-            end: '559999999999'
+            start: '860000000000'
+            end: '879999999999'
           - id: 5
-            start: '560000000000'
-            end: '574999999999'
+            start: '880000000000'
+            end: '899999999999'
           - id: 6
-            start: '575000000000'
-            end: '589999999999'
+            start: '900000000000'
+            end: '919999999999'
           - id: 7
-            start: '590000000000'
-            end: '604999999999'
+            start: '920000000000'
+            end: '939999999999'
           - id: 8
-            start: '605000000000'
-            end: '619999999999'
+            start: '940000000000'
+            end: '959999999999'
           - id: 9
-            start: '620000000000'
-            end: '634999999999'
+            start: '960000000000'
+            end: '979999999999'
           - id: 10
-            start: '635000000000'
-            end: '649999999999'
+            start: '980000000000'
+            end: '999999999999'
           - id: 11
-            start: '650000000000'
-            end: '664999999999'
+            start: '1000000000000'
+            end: '1019999999999'
           - id: 12
-            start: '665000000000'
-            end: '679999999999'
+            start: '1020000000000'
+            end: '1039999999999'
           - id: 13
-            start: '680000000000'
-            end: '694999999999'
+            start: '1040000000000'
+            end: '1059999999999'
           - id: 14
-            start: '695000000000'
-            end: '709999999999'
+            start: '1060000000000'
+            end: '1079999999999'
           - id: 15
-            start: '710000000000'
-            end: '724999999999'
+            start: '1080000000000'
+            end: '1099999999999'
           - id: 16
-            start: '725000000000'
-            end: '739999999999'
+            start: '1100000000000'
+            end: '1119999999999'
           - id: 17
-            start: '740000000000'
-            end: '754999999999'
+            start: '1120000000000'
+            end: '1139999999999'
           - id: 18
-            start: '755000000000'
-            end: '769999999999'
+            start: '1140000000000'
+            end: '1159999999999'
           - id: 19
-            start: '770000000000'
-            end: '784999999999'
+            start: '1160000000000'
+            end: '1179999999999'
           - id: 20
-            start: '785000000000'
-            end: '799999999999'
+            start: '1180000000000'
+            end: '1199999999999'
     steps:
       - uses: actions/checkout@v4
       - name: Build scanner
@@ -97,6 +97,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           pattern: doa-results-*
@@ -128,5 +130,17 @@ jobs:
             echo "FTS-results.txt is unchanged."
           else
             git commit -m "Add FTS scan results"
-            git push
+            for attempt in 1 2 3; do
+              git fetch origin main
+              if ! git rebase -X theirs origin/main; then
+                echo "Could not rebase the results commit onto origin/main."
+                exit 1
+              fi
+              if git push origin HEAD:main; then
+                exit 0
+              fi
+              echo "Push attempt ${attempt} failed; retrying with the latest origin/main."
+            done
+            echo "Could not publish results after 3 attempts."
+            exit 1
           fi
