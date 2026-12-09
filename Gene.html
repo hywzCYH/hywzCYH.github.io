@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GitHub Actions YAML 生成器</title>
+    <style>
+        :root {
+            --bg-color: #f5f7fa;
+            --card-bg: #ffffff;
+            --text-color: #333333;
+            --primary-color: #0366d6;
+            --success-color: #28a745;
+            --danger-color: #d73a49;
+            --border-color: #e1e4e8;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+        }
+
+        .container {
+            background-color: var(--card-bg);
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+            padding: 30px;
+            width: 100%;
+            max-width: 900px;
+        }
+
+        h1 {
+            font-size: 24px;
+            margin-top: 0;
+            margin-bottom: 20px;
+            text-align: center;
+        }
+
+        .input-group {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+
+        .input-wrapper {
+            flex: 1;
+            min-width: 200px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        label {
+            font-size: 14px;
+            font-weight: 600;
+            margin-bottom: 6px;
+        }
+
+        input {
+            padding: 10px;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            font-size: 16px;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        input:focus {
+            border-color: var(--primary-color);
+        }
+
+        .button-group {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 6px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            color: white;
+            transition: opacity 0.2s;
+            flex: 1;
+        }
+
+        button:hover {
+            opacity: 0.8;
+        }
+
+        button:active {
+            opacity: 0.6;
+        }
+
+        .btn-generate { background-color: var(--primary-color); }
+        .btn-copy { background-color: var(--success-color); }
+        .btn-clear { background-color: var(--danger-color); }
+
+        textarea {
+            width: 100%;
+            height: 600px;
+            padding: 15px;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace;
+            font-size: 13px;
+            line-height: 1.5;
+            resize: vertical;
+            background-color: #f8f9fa;
+            color: #24292e;
+            box-sizing: border-box;
+            outline: none;
+        }
+
+        .toast {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            background-color: #333;
+            color: white;
+            padding: 12px 24px;
+            border-radius: 4px;
+            opacity: 0;
+            transition: opacity 0.3s;
+            pointer-events: none;
+        }
+
+        .toast.show {
+            opacity: 1;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>GitHub Actions YAML 生成器</h1>
+    
+    <div class="input-group">
+        <div class="input-wrapper">
+            <label for="start">起始数 (单位: 1T)</label>
+            <input type="number" id="start" step="0.1" placeholder="例如: 4">
+        </div>
+        <div class="input-wrapper">
+            <label for="end">结束数 (单位: 1T)</label>
+            <input type="number" id="end" step="0.1" placeholder="例如: 4.4">
+        </div>
+    </div>
+
+    <div class="button-group">
+        <button class="btn-generate" onclick="generateYaml()">生成代码</button>
+        <button class="btn-copy" onclick="copyToClipboard()">一键复制</button>
+        <button class="btn-clear" onclick="clearAll()">一键清除</button>
+    </div>
+
+    <textarea id="output" readonly placeholder="生成的 YAML 代码将显示在这里..."></textarea>
+</div>
+
+<div id="toast" class="toast">已复制到剪贴板！</div>
+
+<script>
+    // 解析以 T 为单位的输入并转换为 BigInt (精确到个位)
+    function parseT(val) {
+        if (!val) return 0n;
+        val = val.toString().trim();
+        let parts = val.split('.');
+        let integerPart = parts[0] || '0';
+        let decimalPart = parts[1] || '';
+        // 补全并截断到12位，代表 10^12 的精度
+        decimalPart = decimalPart.padEnd(12, '0').slice(0, 12);
+        return BigInt(integerPart + decimalPart);
+    }
+
+    function generateYaml() {
+        const startStr = document.getElementById('start').value.trim();
+        const endStr = document.getElementById('end').value.trim();
+
+        if (!startStr || !endStr) {
+            alert("请输入起始数和结束数！");
+            return;
+        }
+
+        let startVal, endVal;
+        try {
+            startVal = parseT(startStr);
+            endVal = parseT(endStr) - 1n; // 结束数包含在内
+        } catch (e) {
+            alert("输入的数值格式不正确！");
+            return;
+        }
+
+        if (endVal < startVal) {
+            alert("结束数必须大于或等于起始数！");
+            return;
+        }
+
+        const totalRange = endVal - startVal + 1n;
+        const rangePerId = totalRange / 20n;
+        const remainder = totalRange % 20n;
+
+        // 生成 matrix 代码块
+        let matrixBlock = "";
+        let currentStart = startVal;
+        
+        for (let i = 0; i < 20; i++) {
+            let count = rangePerId + (BigInt(i) < remainder ? 1n : 0n);
+            let currentEnd = currentStart + count - 1n;
+            
+            matrixBlock += `        - id: ${i + 1}\n`;
+            matrixBlock += `          start: '${currentStart}'\n`;
+            matrixBlock += `          end: '${currentEnd}'\n`;
+            
+            currentStart = currentEnd + 1n;
+        }
+
+        // 拼接文件名 (移除可能的空格)
+        const fileName = `FTS${startStr}${endStr}-results.txt`;
+
+        // YAML 模板 (注意转义反引号和 ${} )
+        const template = `name: DOA name scan
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fts-name-scan
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include:
+${matrixBlock}    steps:
+      - uses: actions/checkout@v4
+      - name: Build scanner
+        run: g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ForiOsNature.cpp -o ForiOsNature
+      - name: Scan assigned range
+        run: |
+          ./ForiOsNature --start '\${{ matrix.start }}' --end '\${{ matrix.end }}' --out "result-\${{ matrix.id }}.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: doa-results-\${{ matrix.id }}
+          path: result-\${{ matrix.id }}.txt
+          if-no-files-found: error
+
+  publish:
+    needs: scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: doa-results-*
+          path: doa-artifacts
+      - name: Combine pure names
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          output = Path("${fileName}")
+          seen = set()
+          with output.open("w", encoding="utf-8") as merged:
+              for job in range(1, 21):
+                  result = Path("doa-artifacts") / f"doa-results-{job}" / f"result-{job}.txt"
+                  with result.open(encoding="utf-8") as source:
+                      for line in source:
+                          name = line.rstrip("\\r\\n")
+                          if name and name not in seen:
+                              seen.add(name)
+                              merged.write(name + "\\n")
+          print(f"Saved {len(seen)} unique names to {output}")
+          PY
+      - name: Publish results to repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ${fileName}
+          if git diff --cached --quiet; then
+            echo "${fileName} is unchanged."
+          else
+            git commit -m "Add FTS scan results"
+            for attempt in 1 2 3; do
+              git fetch origin main
+              if ! git rebase -X theirs origin/main; then
+                echo "Could not rebase the results commit onto origin/main."
+                exit 1
+              fi
+              if git push origin HEAD:main; then
+                exit 0
+              fi
+              echo "Push attempt \${attempt} failed; retrying with the latest origin/main."
+            done
+            echo "Could not publish results after 3 attempts."
+            exit 1
+          fi`;
+
+        document.getElementById('output').value = template;
+    }
+
+    function copyToClipboard() {
+        const output = document.getElementById('output');
+        if (!output.value) {
+            alert("请先生成代码！");
+            return;
+        }
+        
+        output.select();
+        output.setSelectionRange(0, 99999); // 针对移动端
+        
+        navigator.clipboard.writeText(output.value).then(() => {
+            showToast("已复制到剪贴板！");
+        }).catch(err => {
+            alert("复制失败，请手动选择复制。");
+        });
+    }
+
+    function clearAll() {
+        document.getElementById('start').value = '';
+        document.getElementById('end').value = '';
+        document.getElementById('output').value = '';
+    }
+
+    function showToast(message) {
+        const toast = document.getElementById('toast');
+        toast.textContent = message;
+        toast.classList.add('show');
+        setTimeout(() => {
+            toast.classList.remove('show');
+        }, 2000);
+    }
+</script>
+
+</body>
+</html>
