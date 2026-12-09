@@ -9,6 +9,7 @@ permissions:
 concurrency:
   group: fts-name-scan
   cancel-in-progress: false
+  queue: max
 
 jobs:
   scan:
