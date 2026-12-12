@@ -21,65 +21,65 @@ jobs:
       matrix:
         include:
         - id: 1
-          start: '7200000000000'
-          end: '7219999999999'
+          start: '7600000000000'
+          end: '7614999999999'
         - id: 2
-          start: '7220000000000'
-          end: '7239999999999'
+          start: '7615000000000'
+          end: '7629999999999'
         - id: 3
-          start: '7240000000000'
-          end: '7259999999999'
+          start: '7630000000000'
+          end: '7644999999999'
         - id: 4
-          start: '7260000000000'
-          end: '7279999999999'
+          start: '7645000000000'
+          end: '7659999999999'
         - id: 5
-          start: '7280000000000'
-          end: '7299999999999'
+          start: '7660000000000'
+          end: '7674999999999'
         - id: 6
-          start: '7300000000000'
-          end: '7319999999999'
+          start: '7675000000000'
+          end: '7689999999999'
         - id: 7
-          start: '7320000000000'
-          end: '7339999999999'
+          start: '7690000000000'
+          end: '7704999999999'
         - id: 8
-          start: '7340000000000'
-          end: '7359999999999'
+          start: '7705000000000'
+          end: '7719999999999'
         - id: 9
-          start: '7360000000000'
-          end: '7379999999999'
+          start: '7720000000000'
+          end: '7734999999999'
         - id: 10
-          start: '7380000000000'
-          end: '7399999999999'
+          start: '7735000000000'
+          end: '7749999999999'
         - id: 11
-          start: '7400000000000'
-          end: '7419999999999'
+          start: '7750000000000'
+          end: '7764999999999'
         - id: 12
-          start: '7420000000000'
-          end: '7439999999999'
+          start: '7765000000000'
+          end: '7779999999999'
         - id: 13
-          start: '7440000000000'
-          end: '7459999999999'
+          start: '7780000000000'
+          end: '7794999999999'
         - id: 14
-          start: '7460000000000'
-          end: '7479999999999'
+          start: '7795000000000'
+          end: '7809999999999'
         - id: 15
-          start: '7480000000000'
-          end: '7499999999999'
+          start: '7810000000000'
+          end: '7824999999999'
         - id: 16
-          start: '7500000000000'
-          end: '7519999999999'
+          start: '7825000000000'
+          end: '7839999999999'
         - id: 17
-          start: '7520000000000'
-          end: '7539999999999'
+          start: '7840000000000'
+          end: '7854999999999'
         - id: 18
-          start: '7540000000000'
-          end: '7559999999999'
+          start: '7855000000000'
+          end: '7869999999999'
         - id: 19
-          start: '7560000000000'
-          end: '7579999999999'
+          start: '7870000000000'
+          end: '7884999999999'
         - id: 20
-          start: '7580000000000'
-          end: '7599999999999'
+          start: '7885000000000'
+          end: '7899999999999'
     steps:
       - uses: actions/checkout@v4
       - name: Build scanner
@@ -109,7 +109,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
 
-          output = Path("FTS7.27.6-results.txt")
+          output = Path("FTS7.67.9-results.txt")
           seen = set()
           with output.open("w", encoding="utf-8") as merged:
               for job in range(1, 21):
@@ -126,9 +126,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add FTS7.27.6-results.txt
+          git add FTS7.67.9-results.txt
           if git diff --cached --quiet; then
-            echo "FTS7.27.6-results.txt is unchanged."
+            echo "FTS7.67.9-results.txt is unchanged."
           else
             git commit -m "Add FTS scan results"
             for attempt in 1 2 3; do
