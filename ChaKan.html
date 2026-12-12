@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DOA SCAN // 查看器</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@laddtnov/cyberpunk-ui/cyberpunk-ui.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700&family=Rajdhani:wght@400;600&family=Share+Tech+Mono&display=swap">
+<style>
+  body{background:var(--cy-bg);font-family:var(--cy-font-body);min-height:100vh;margin:0;padding:1.5rem 1rem;box-sizing:border-box}
+  .wrap{max-width:1100px;margin:0 auto}
+  .cy-card{margin-bottom:1rem}
+  .status-badge{display:inline-block;padding:.15em .6em;border-radius:2px;font-family:var(--cy-font-mono);font-size:.72rem;text-transform:uppercase;white-space:nowrap}
+  .s-queued{background:#2a2a3a;color:#ffb86c;border:1px solid #ffb86c66}
+  .s-in_progress{background:#1a2a3a;color:#8be9fd;border:1px solid #8be9fd66}
+  .s-completed,.s-success{background:#1a3a2a;color:#50fa7b;border:1px solid #50fa7b66}
+  .s-failure,.s-cancelled,.s-timed_out{background:#3a1a2a;color:#ff5555;border:1px solid #ff555566}
+  .s-neutral{background:#2a2a2a;color:#aaa;border:1px solid #aaa4}
+  .run-card{border:1px solid var(--cy-neon-cyan);margin-bottom:.6rem;background:#0a0a1420}
+  .run-head{display:flex;justify-content:space-between;align-items:center;padding:.6rem .8rem;cursor:pointer;font-family:var(--cy-font-mono);font-size:.85rem;flex-wrap:wrap;gap:.5rem}
+  .run-head:hover{background:#ffffff08}
+  .run-body{padding:.6rem .8rem;border-top:1px solid #ffffff18;font-family:var(--cy-font-mono);font-size:.82rem;display:none}
+  .run-body.open{display:block}
+  .art-block{border-left:2px solid var(--cy-neon-pink);padding-left:.7rem;margin:.5rem 0}
+  .txt-item{display:flex;justify-content:space-between;align-items:center;padding:.45rem .6rem;border:1px solid var(--cy-neon-cyan);margin:.35rem 0;font-family:var(--cy-font-mono);font-size:.8rem;flex-wrap:wrap;gap:.4rem;background:#0a0a1420}
+  .txt-item code{word-break:break-all}
+  .txt-preview{white-space:pre-wrap;word-break:break-all;background:#05050a;border:1px solid var(--cy-neon-pink);padding:.8rem;max-height:420px;overflow:auto;font-family:var(--cy-font-mono);font-size:.8rem;margin-top:.5rem}
+  .hidden{display:none!important}
+  .inline-input{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+  .inline-input .cy-input{min-width:160px;flex:1 1 160px}
+  .hint{font-size:.72rem;opacity:.65;margin-top:.4rem}
+  .src-badge{display:inline-block;padding:.15em .7em;border-radius:2px;font-family:var(--cy-font-mono);font-size:.72rem;margin-left:.5rem}
+  .src-offline{background:#1a3a2a;color:#50fa7b;border:1px solid #50fa7b66}
+  .src-live{background:#1a2a3a;color:#8be9fd;border:1px solid #8be9fd66}
+  @media(max-width:640px){
+    body{padding:1rem .6rem}
+    h1{font-size:1.35rem!important}
+    .inline-input .cy-input{min-width:100%}
+    .run-head{font-size:.78rem}
+  }
+</style>
+</head>
+<body>
+<div class="wrap cy-grid-bg cy-scanlines" style="padding:1.5rem 1.2rem;">
+
+<h1 class="cy-glitch" style="font-family:var(--cy-font-display);font-size:clamp(1.35rem,5vw,2.5rem);margin-top:0;">DOA SCAN // 查看器</h1>
+<p style="font-family:var(--cy-font-mono);opacity:.7;margin-top:-.5rem;font-size:.85rem;font-family:var(--cy-font-mono)">
+  &gt; 快照数据源 · 无需登录 GitHub <span class="cy-cursor"></span>
+</p>
+
+<div id="srcBar" class="cy-card" style="font-family:var(--cy-font-mono);font-size:.82rem;"></div>
+
+<!-- 离线快照 -->
+<div id="offlineView" class="hidden">
+  <div class="cy-card" id="offlineMeta" style="font-family:var(--cy-font-mono);font-size:.82rem;"></div>
+  <div class="cy-card">
+    <div style="font-family:var(--cy-font-mono);color:var(--cy-neon-cyan);margin-bottom:.7rem;">RUNS</div>
+    <div id="runsList"></div>
+  </div>
+</div>
+
+<!-- 实时查询（无快照时可用） -->
+<div id="liveView" class="hidden">
+  <div class="cy-card">
+    <div style="font-family:var(--cy-font-mono);color:var(--cy-neon-cyan);margin-bottom:.7rem;">实时查询</div>
+    <div class="inline-input">
+      <input class="cy-input" id="owner" placeholder="owner">
+      <input class="cy-input" id="repo" placeholder="repo">
+      <input class="cy-input" id="token" placeholder="PAT（公开仓库可空）" type="password">
+      <button class="cy-btn cy-glow" onclick="liveLoad()">查询</button>
+    </div>
+    <div class="hint">未检测到 data/index.json。若你已部署 sync workflow，稍等一次运行后刷新即可走快照。</div>
+  </div>
+  <div class="cy-card hidden" id="liveRunsCard">
+    <div style="font-family:var(--cy-font-mono);color:var(--cy-neon-pink);margin-bottom:.7rem;">LIVE RUNS</div>
+    <div id="liveRunsList"></div>
+  </div>
+</div>
+
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+function esc(s){const d=document.createElement('div');d.textContent=s==null?'':s;return d.innerHTML}
+function badge(s){return '<span class="status-badge s-'+(s||'neutral')+'">'+(s||'—')+'</span>'}
+function fmt(iso){return (iso||'').replace('T',' ').slice(0,19)}
+
+async function fetchJSON(url, opts){
+  const r = await fetch(url, opts);
+  if(!r.ok) throw new Error('HTTP '+r.status);
+  return r.json();
+}
+
+// ===== 启动：尝试离线快照 =====
+(async function boot(){
+  try {
+    const idx = await fetchJSON('data/index.json?t=' + Date.now());
+    renderOffline(idx);
+  } catch(e){
+    $('srcBar').innerHTML = '<span class="src-badge src-live">实时模式</span> 未找到 <code>data/index.json</code>，请配置 sync workflow 后刷新。';
+    $('liveView').classList.remove('hidden');
+    ['owner','repo','token'].forEach(k=>{
+      const v = localStorage.getItem('doa_'+k); if(v) $(k).value = v;
+    });
+  }
+})();
+
+function renderOffline(idx){
+  $('srcBar').innerHTML = '<span class="src-badge src-offline">离线快照</span> 仓库 <code>'+esc(idx.repo)+'</code> · 同步于 '+esc(fmt(idx.generated_at));
+  $('offlineView').classList.remove('hidden');
+
+  $('offlineMeta').innerHTML =
+    '<div>WORKFLOW: <b style="color:var(--cy-neon-cyan);">'+esc(idx.workflow.name)+'</b> '
+    + '<code style="opacity:.6">'+esc(idx.workflow.path)+'</code></div>';
+
+  const list = $('runsList');
+  list.innerHTML = '';
+  if(!(idx.runs||[]).length){ list.innerHTML = '<p style="opacity:.7;">暂无运行记录。</p>'; return; }
+
+  idx.runs.forEach((run,i)=>{
+    const card = document.createElement('div');
+    card.className = 'run-card';
+
+    const totalTxt = (run.artifacts||[]).reduce((n,a)=>n+(a.txt_files?.length||0),0);
+    card.innerHTML =
+      '<div class="run-head">'
+      + '<span><code>#'+esc(run.number)+'</code> <small style="opacity:.6">'+esc(run.title||'')+'</small></span>'
+      + '<span style="display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;">'
+      + badge(run.status)+badge(run.conclusion||run.status)
+      + '<small style="opacity:.6">'+esc(run.branch||'')+' · '+esc(fmt(run.created_at))+'</small>'
+      + '<small style="color:var(--cy-neon-pink);">'+totalTxt+' txt</small>'
+      + '</span></div>'
+      + '<div class="run-body" id="body-'+i+'"></div>';
+
+    const head = card.querySelector('.run-head');
+    const body = card.querySelector('.run-body');
+    head.onclick = ()=>{
+      body.classList.toggle('open');
+      if(body.classList.contains('open') && !body.dataset.filled){
+        body.dataset.filled = '1';
+        renderRunBody(body, run);
+      }
+    };
+    list.appendChild(card);
+  });
+}
+
+function renderRunBody(body, run){
+  let html = '';
+  if(run.html_url){
+    html += '<p style="margin:0 0 .4rem;"><a class="cy-btn" style="font-size:.72rem;padding:.25em .8em;" href="'+run.html_url+'" target="_blank">在 GitHub 上查看该 Run</a></p>';
+  }
+  (run.artifacts||[]).forEach(art=>{
+    html += '<div class="art-block">';
+    html += '<div><b style="color:var(--cy-neon-cyan);">'+esc(art.name)+'</b> '
+         + (art.expired?'<span class="status-badge s-failure">EXPIRED</span>':'<span class="status-badge s-success">SYNCED</span>')
+         + ' <small style="opacity:.5;">'+(art.size?((art.size/1024).toFixed(1)+' KB'):'')+'</small></div>';
+    if(!(art.txt_files||[]).length){
+      html += '<div style="opacity:.65;margin:.3rem 0;">无 txt 输出（'+(art.expired?'artifact 已过期':'同步时未提取到 txt')+'）</div>';
+    } else {
+      art.txt_files.forEach((p,idx)=>{
+        const fname = p.split('/').pop();
+        const safeId = (run.number+'-'+art.id+'-'+idx).replace(/[^a-zA-Z0-9-]/g,'_');
+        html += '<div class="txt-item"><code>'+esc(fname)+'</code>'
+             + '<span style="display:flex;gap:.4rem;">'
+             + '<button class="cy-btn" style="font-size:.72rem;padding:.25em .8em;" data-preview="'+esc(p)+'" data-target="pv-'+safeId+'">预览</button>'
+             + '<a class="cy-btn cy-btn--pink" style="font-size:.72rem;padding:.25em .8em;" href="'+esc(p)+'" download="'+esc(fname)+'">下载</a>'
+             + '</span></div>'
+             + '<div id="pv-'+safeId+'"></div>';
+      });
+    }
+    html += '</div>';
+  });
+  body.innerHTML = html;
+
+  body.querySelectorAll('[data-preview]').forEach(btn=>{
+    btn.onclick = async ()=>{
+      const path = btn.dataset.preview;
+      const target = document.getElementById(btn.dataset.target);
+      target.innerHTML = '<p style="opacity:.6;">&gt; 加载...</p>';
+      try {
+        const r = await fetch(path);
+        if(!r.ok) throw new Error('HTTP '+r.status);
+        const text = await r.text();
+        target.innerHTML = '<div class="txt-preview">'+esc(text)+'</div>';
+      } catch(e){
+        target.innerHTML = '<p style="color:var(--cy-neon-pink);">加载失败：'+esc(e.message)+'</p>';
+      }
+    };
+  });
+}
+
+// ===== 实时模式（无快照时） =====
+function H(){
+  const token = ($('token').value||'').trim();
+  const h = {'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
+  if(token) h['Authorization'] = 'Bearer '+token;
+  return h;
+}
+async function liveLoad(){
+  const owner = $('owner').value.trim();
+  const repo  = $('repo').value.trim();
+  if(!owner||!repo) return alert('owner 和 repo 必填');
+  ['owner','repo','token'].forEach(k=>localStorage.setItem('doa_'+k, $(k).value));
+
+  const box = $('liveRunsList');
+  box.innerHTML = '<p style="opacity:.7;">&gt; 查询 workflows...</p>';
+  $('liveRunsCard').classList.remove('hidden');
+
+  try {
+    const wfs = await fetchJSON('https://api.github.com/repos/'+owner+'/'+repo+'/actions/workflows', {headers:H()});
+    const target = (wfs.workflows||[]).find(w=>(w.name||'').toLowerCase().includes('doa name scan'))
+                || (wfs.workflows||[])[0];
+    if(!target){ box.innerHTML = '<p style="color:var(--cy-neon-pink);">该仓库没有 workflow。</p>'; return; }
+
+    const runsData = await fetchJSON(
+      'https://api.github.com/repos/'+owner+'/'+repo+'/actions/workflows/'+target.id+'/runs?per_page=10',
+      {headers:H()}
+    );
+    box.innerHTML = '';
+    (runsData.workflow_runs||[]).forEach(run=>{
+      const el = document.createElement('div');
+      el.className = 'run-card';
+      el.innerHTML =
+        '<div class="run-head">'
+        + '<span><code>#'+run.run_number+'</code> <small style="opacity:.6">'+esc(run.display_title||run.name||'')+'</small></span>'
+        + '<span style="display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;">'
+        + badge(run.status)+badge(run.conclusion||run.status)
+        + '<small style="opacity:.6">'+esc(run.head_branch||'')+' · '+esc(fmt(run.created_at))+'</small>'
+        + '</span></div>';
+      el.querySelector('.run-head').onclick = ()=>liveArtifacts(el, owner, repo, run);
+      box.appendChild(el);
+    });
+  } catch(e){
+    box.innerHTML = '<p style="color:var(--cy-neon-pink);">查询失败：'+esc(e.message)+'</p>';
+  }
+}
+
+async function liveArtifacts(card, owner, repo, run){
+  let body = card.querySelector('.run-body');
+  if(!body){
+    body = document.createElement('div');
+    body.className = 'run-body open';
+    card.appendChild(body);
+  } else {
+    body.classList.toggle('open');
+    if(!body.classList.contains('open')) return;
+  }
+  if(body.dataset.filled) return;
+  body.dataset.filled = '1';
+  body.innerHTML = '<p style="opacity:.6;">&gt; 加载 artifacts...</p>';
+
+  try {
+    const d = await fetchJSON(
+      'https://api.github.com/repos/'+owner+'/'+repo+'/actions/runs/'+run.id+'/artifacts?per_page=100',
+      {headers:H()}
+    );
+    const arts = d.artifacts||[];
+    if(!arts.length){ body.innerHTML = '<p style="opacity:.65;">该 Run 没有 artifact。</p>'; return; }
+    let html = '<p style="opacity:.65;margin:0 0 .4rem;">注意：浏览器无法直接下载 GitHub artifact ZIP（CORS）。此处仅展示文件名，下载请走离线快照模式。</p>';
+    arts.forEach(a=>{
+      html += '<div class="art-block"><b style="color:var(--cy-neon-cyan);">'+esc(a.name)+'</b> '
+           + (a.expired?'<span class="status-badge s-failure">EXPIRED</span>':'<span class="status-badge s-success">READY</span>')
+           + ' <small style="opacity:.5;">'+(a.size_in_bytes?((a.size_in_bytes/1024).toFixed(1)+' KB'):'')+'</small></div>';
+    });
+    body.innerHTML = html;
+  } catch(e){
+    body.innerHTML = '<p style="color:var(--cy-neon-pink);">加载失败：'+esc(e.message)+'</p>';
+  }
+}
+</script>
+</body>
+</html>
