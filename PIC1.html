@@ -1,0 +1,1181 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图片查看器 · Image Viewer</title>
+<style>
+/* ========== 基础 ========== */
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--page-bg);
+  color: var(--text);
+  overflow: hidden;
+  transition: background .45s ease, color .45s ease;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ========== 主题变量 ========== */
+:root[data-theme="dark"] {
+  --page-bg: #0a0f1e;
+  --blob1: #4338ca; --blob2: #0e7490; --blob3: #9d174d; --blob4: #1e40af;
+  --panel-bg: rgba(20, 27, 45, 0.66);
+  --panel-border: rgba(255, 255, 255, 0.10);
+  --text: #e7eaf6;
+  --muted: #8b93ad;
+  --accent: #7aa2ff;
+  --accent-soft: rgba(122, 162, 255, 0.16);
+  --danger: #ff6b81;
+  --hover: rgba(255, 255, 255, 0.08);
+  --input-bg: rgba(255, 255, 255, 0.06);
+  --shadow: 0 12px 40px rgba(0, 0, 0, .45);
+  --blob-opacity: .5;
+  --stage-bg: rgba(8, 12, 22, 0.55);
+  --checker-a: rgba(255, 255, 255, 0.07);
+}
+:root[data-theme="light"] {
+  --page-bg: #eef2ff;
+  --blob1: #a5b4fc; --blob2: #7dd3fc; --blob3: #f9a8d4; --blob4: #bfdbfe;
+  --panel-bg: rgba(255, 255, 255, 0.72);
+  --panel-border: rgba(15, 23, 42, 0.10);
+  --text: #1e2438;
+  --muted: #5b6480;
+  --accent: #2563eb;
+  --accent-soft: rgba(37, 99, 235, 0.12);
+  --danger: #e11d48;
+  --hover: rgba(15, 23, 42, 0.06);
+  --input-bg: rgba(15, 23, 42, 0.05);
+  --shadow: 0 12px 40px rgba(15, 23, 42, .16);
+  --blob-opacity: .8;
+  --stage-bg: rgba(255, 255, 255, 0.55);
+  --checker-a: rgba(15, 23, 42, 0.07);
+}
+
+/* ========== 流体背景 ========== */
+.fluid-bg { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: var(--page-bg); transition: background .45s ease; }
+.blob { position: absolute; border-radius: 50%; filter: blur(80px); opacity: var(--blob-opacity); will-change: transform; transition: background .45s ease, opacity .45s ease; }
+.b1 { width: 46vw; height: 46vw; left: -12vw; top: -16vw; background: var(--blob1); animation: d1 22s ease-in-out infinite alternate; }
+.b2 { width: 40vw; height: 40vw; right: -10vw; top: 8vh;  background: var(--blob2); animation: d2 27s ease-in-out infinite alternate; }
+.b3 { width: 38vw; height: 38vw; left: 18vw; bottom: -20vw; background: var(--blob3); animation: d3 31s ease-in-out infinite alternate; }
+.b4 { width: 32vw; height: 32vw; right: 12vw; bottom: -12vw; background: var(--blob4); animation: d4 25s ease-in-out infinite alternate; }
+@keyframes d1 { to { transform: translate(14vw, 12vh) scale(1.18); } }
+@keyframes d2 { to { transform: translate(-12vw, 14vh) scale(1.12); } }
+@keyframes d3 { to { transform: translate(10vw, -14vh) scale(1.20); } }
+@keyframes d4 { to { transform: translate(-14vw, -10vh) scale(1.15); } }
+@media (prefers-reduced-motion: reduce) { .blob { animation: none !important; } }
+
+/* ========== 布局 ========== */
+.app { position: relative; z-index: 1; display: flex; height: 100vh; padding: 12px; gap: 12px; }
+
+.sidebar {
+  flex: 0 0 262px; width: 262px;
+  display: flex; flex-direction: column; min-height: 0;
+  padding: 12px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 16px;
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  transition: background .45s ease, border-color .45s ease;
+}
+.side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 10px; }
+.side-head h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .3px; }
+.icon-btn {
+  width: 30px; height: 30px; flex: 0 0 30px;
+  display: grid; place-items: center;
+  font-size: 18px; line-height: 1;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 9px; cursor: pointer;
+  transition: background .18s, transform .12s, color .18s;
+}
+.icon-btn:hover { background: var(--accent-soft); color: var(--accent); }
+.icon-btn:active { transform: scale(.94); }
+
+.file-list { flex: 1; min-height: 0; overflow-y: auto; padding-right: 2px; display: flex; flex-direction: column; }
+.file-list::-webkit-scrollbar { width: 8px; }
+.file-list::-webkit-scrollbar-thumb { background: var(--input-bg); border-radius: 8px; }
+
+.file-item {
+  width: 100%;
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 9px; margin-bottom: 4px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit; font-size: 13px;
+  text-align: left; cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.file-item:hover { background: var(--hover); }
+.file-item.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.thumb {
+  flex: 0 0 34px; width: 34px; height: 34px;
+  border-radius: 7px; object-fit: cover;
+  background: var(--input-bg);
+  border: 1px solid var(--panel-border);
+}
+.file-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-badge {
+  flex: 0 0 auto; font-size: 10px; padding: 2px 5px;
+  border-radius: 5px; background: var(--input-bg);
+  color: var(--muted); letter-spacing: .5px;
+}
+.file-item.active .file-badge { color: var(--accent); background: transparent; border: 1px solid var(--accent); }
+
+.empty { padding: 26px 10px; text-align: center; font-size: 12.5px; color: var(--muted); line-height: 1.9; }
+.empty span { font-size: 11.5px; opacity: .8; }
+
+.side-foot { display: flex; gap: 6px; padding-top: 10px; border-top: 1px solid var(--panel-border); margin-top: 8px; }
+.side-foot .btn { flex: 1; justify-content: center; padding: 7px 4px; font-size: 12px; }
+
+/* ========== 主区 ========== */
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+
+.toolbar, .filters {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 9px 10px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  transition: background .45s ease, border-color .45s ease;
+}
+.spacer { flex: 1; }
+
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 12px;
+  font-family: inherit; font-size: 13px; line-height: 1.2;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  cursor: pointer; white-space: nowrap; user-select: none;
+  transition: background .18s, color .18s, border-color .18s, transform .12s;
+}
+.btn:hover { background: var(--hover); }
+.btn:active { transform: scale(.96); }
+.btn.danger { color: var(--danger); }
+.btn.danger:hover { background: rgba(255, 107, 129, .14); }
+.btn.primary { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
+.btn:disabled { opacity: .42; cursor: not-allowed; transform: none; }
+
+/* ========== 舞台 ========== */
+.stage {
+  flex: 1; min-height: 0;
+  display: flex;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid var(--panel-border);
+  background: var(--stage-bg);
+  overflow: auto;
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  transition: background .45s ease, border-color .45s ease;
+}
+.stage.checker {
+  background-image:
+    linear-gradient(45deg, var(--checker-a) 25%, transparent 25%, transparent 75%, var(--checker-a) 75%),
+    linear-gradient(45deg, var(--checker-a) 25%, transparent 25%, transparent 75%, var(--checker-a) 75%);
+  background-size: 22px 22px;
+  background-position: 0 0, 11px 11px;
+}
+.stage::-webkit-scrollbar { width: 10px; height: 10px; }
+.stage::-webkit-scrollbar-thumb { background: var(--input-bg); border-radius: 8px; }
+
+#preview {
+  margin: auto;
+  display: none;
+  border-radius: 6px;
+  box-shadow: 0 10px 44px rgba(0, 0, 0, .38);
+  max-width: 100%;
+  max-height: 100%;
+}
+#preview.actual { max-width: none; max-height: none; }
+
+.stage-empty {
+  margin: auto; text-align: center;
+  font-size: 13px; color: var(--muted); line-height: 2;
+}
+.stage-empty b { font-size: 30px; display: block; opacity: .5; font-weight: 400; }
+
+/* ========== 滤镜栏 ========== */
+.filters { gap: 14px; padding: 9px 14px; }
+.filters.disabled { opacity: .42; pointer-events: none; }
+.filter-item { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); flex: 1 1 180px; min-width: 150px; }
+.filter-item label { white-space: nowrap; }
+.filter-item b { color: var(--accent); font-weight: 600; min-width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
+input[type="range"] {
+  flex: 1; height: 4px; -webkit-appearance: none; appearance: none;
+  background: var(--input-bg); border-radius: 4px; outline: none; cursor: pointer; min-width: 60px;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--accent); cursor: pointer;
+  border: 2px solid var(--page-bg);
+  transition: transform .15s;
+}
+input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.18); }
+input[type="range"]::-moz-range-thumb {
+  width: 12px; height: 12px; border-radius: 50%;
+  background: var(--accent); border: 2px solid var(--page-bg); cursor: pointer;
+}
+
+/* ========== 状态栏 ========== */
+.statusbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  min-height: 18px; padding: 0 8px;
+  font-size: 12px; color: var(--muted);
+}
+.chip {
+  padding: 2px 8px; border-radius: 999px;
+  background: var(--input-bg); color: var(--text);
+  max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.warn { color: var(--danger); }
+
+/* ========== 设置面板 ========== */
+.settings-panel {
+  position: fixed; top: 64px; right: 18px; z-index: 60;
+  width: 268px; max-height: calc(100vh - 90px); overflow-y: auto;
+  padding: 14px 16px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  box-shadow: var(--shadow);
+  animation: pop .18s ease-out;
+}
+@keyframes pop { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
+.settings-panel[hidden] { display: none; }
+.panel-title { font-size: 12px; font-weight: 650; letter-spacing: 1px; color: var(--muted); text-transform: uppercase; margin-bottom: 12px; }
+.field { display: block; margin-bottom: 13px; font-size: 12px; color: var(--muted); }
+.field > span { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.field.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.field.check input { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+select {
+  width: 100%;
+  background: var(--input-bg); color: var(--text);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px; padding: 7px 8px;
+  font-family: inherit; font-size: 13px;
+  outline: none; cursor: pointer;
+  transition: border-color .18s;
+}
+select:focus { border-color: var(--accent); }
+.panel-foot { display: flex; gap: 8px; margin-top: 4px; }
+.panel-foot .btn { flex: 1; justify-content: center; }
+
+/* ========== 提示 ========== */
+.toast {
+  position: fixed; left: 50%; bottom: 26px; z-index: 200;
+  transform: translate(-50%, 18px);
+  padding: 10px 18px; max-width: 78vw;
+  font-size: 13px; text-align: center;
+  color: var(--text);
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 999px;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: var(--shadow);
+  opacity: 0; pointer-events: none;
+  transition: opacity .25s ease, transform .25s ease;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.warn { color: var(--danger); border-color: var(--danger); }
+
+.drop-overlay {
+  position: fixed; inset: 0; z-index: 150;
+  display: none; align-items: center; justify-content: center;
+  font-size: 20px; color: #fff; letter-spacing: 2px;
+  background: rgba(10, 15, 30, .55);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+body.dragging .drop-overlay { display: flex; }
+
+/* ========== 响应式 ========== */
+@media (max-width: 860px) {
+  .app { flex-direction: column; padding: 8px; gap: 8px; }
+  .sidebar { flex: 0 0 auto; width: 100%; max-height: 34vh; }
+  .file-list { flex-direction: row; flex-wrap: wrap; gap: 6px; align-content: flex-start; }
+  .file-item { width: auto; max-width: 100%; margin-bottom: 0; }
+  .settings-panel { right: 8px; left: 8px; width: auto; }
+  .toolbar .btn, .side-foot .btn { padding: 7px 9px; font-size: 12px; }
+}
+</style>
+</head>
+<body>
+
+<div class="fluid-bg" aria-hidden="true">
+  <span class="blob b1"></span>
+  <span class="blob b2"></span>
+  <span class="blob b3"></span>
+  <span class="blob b4"></span>
+</div>
+
+<div class="app">
+  <!-- 侧边栏 -->
+  <aside class="sidebar">
+    <div class="side-head">
+      <h1>🖼 图片列表</h1>
+      <button class="icon-btn" id="btnImport" title="导入图片">＋</button>
+      <input type="file" id="fileInput" multiple hidden
+             accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/svg+xml,image/x-icon,image/avif,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.ico,.avif">
+    </div>
+
+    <div class="file-list" id="fileList"></div>
+
+    <div class="side-foot">
+      <button class="btn" id="btnZip" title="把全部图片打包成 zip 下载">📦 打包 ZIP</button>
+      <button class="btn danger" id="btnDeleteAll" title="删除全部图片">🗑 全部删除</button>
+    </div>
+  </aside>
+
+  <!-- 主区 -->
+  <main class="main">
+    <div class="toolbar">
+      <button class="btn" id="btnRotL" title="逆时针旋转 90°">↺ 左转</button>
+      <button class="btn" id="btnRotR" title="顺时针旋转 90°">↻ 右转</button>
+      <button class="btn" id="btnFlipH" title="水平翻转">⇋ 水平翻转</button>
+      <button class="btn" id="btnFlipV" title="垂直翻转">⇅ 垂直翻转</button>
+      <button class="btn" id="btnResetEdit" title="撤销所有编辑">↩ 重置编辑</button>
+      <span class="spacer"></span>
+      <button class="btn primary" id="btnSave" title="按原格式保存（Ctrl+S）">💾 保存图片</button>
+      <button class="btn" id="btnTheme" title="切换黑夜/白昼模式">🌙 夜间</button>
+      <button class="btn" id="btnSettings" title="显示设置">⚙ 设置</button>
+    </div>
+
+    <div class="stage checker" id="stage">
+      <div class="stage-empty" id="stageEmpty">
+        <b>🖼</b>
+        点击右上角 ＋ 导入图片<br>
+        或直接把图片拖到这里
+      </div>
+      <canvas id="preview"></canvas>
+    </div>
+
+    <div class="filters disabled" id="filters">
+      <div class="filter-item">
+        <label>亮度</label>
+        <input type="range" id="fBrightness" min="0.2" max="2" step="0.05" value="1">
+        <b id="vBrightness">1.00</b>
+      </div>
+      <div class="filter-item">
+        <label>对比度</label>
+        <input type="range" id="fContrast" min="0.2" max="2" step="0.05" value="1">
+        <b id="vContrast">1.00</b>
+      </div>
+      <div class="filter-item">
+        <label>饱和度</label>
+        <input type="range" id="fSaturation" min="0" max="2.5" step="0.05" value="1">
+        <b id="vSaturation">1.00</b>
+      </div>
+      <div class="filter-item">
+        <label>模糊</label>
+        <input type="range" id="fBlur" min="0" max="8" step="0.5" value="0">
+        <b id="vBlur">0.0</b>
+      </div>
+    </div>
+
+    <div class="statusbar" id="statusbar"></div>
+  </main>
+</div>
+
+<!-- 设置面板 -->
+<div class="settings-panel" id="settingsPanel" hidden>
+  <div class="panel-title">显示设置</div>
+
+  <label class="field check">
+    <input type="checkbox" id="setChecker" checked>
+    <span style="margin:0">棋盘格背景</span>
+  </label>
+
+  <label class="field">
+    <span>缩放方式</span>
+    <select id="setZoom">
+      <option value="fit">适应窗口</option>
+      <option value="actual">原始尺寸</option>
+    </select>
+  </label>
+
+  <label class="field">
+    <span>导出质量（JPEG / WebP）</span>
+    <select id="setQuality">
+      <option value="0.72">72% · 体积小</option>
+      <option value="0.85">85% · 均衡</option>
+      <option value="0.92" selected>92% · 推荐</option>
+      <option value="1">100% · 无损最大</option>
+    </select>
+  </label>
+
+  <div class="panel-foot">
+    <button class="btn" id="setReset">恢复默认</button>
+  </div>
+</div>
+
+<div class="drop-overlay">松开鼠标即可导入图片</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ================= 元素引用 ================= */
+  const $ = (s) => document.querySelector(s);
+  const els = {
+    stage:          $('#stage'),
+    stageEmpty:     $('#stageEmpty'),
+    preview:        $('#preview'),
+    fileList:       $('#fileList'),
+    fileInput:      $('#fileInput'),
+    btnImport:      $('#btnImport'),
+    btnZip:         $('#btnZip'),
+    btnDeleteAll:   $('#btnDeleteAll'),
+    btnRotL:        $('#btnRotL'),
+    btnRotR:        $('#btnRotR'),
+    btnFlipH:       $('#btnFlipH'),
+    btnFlipV:       $('#btnFlipV'),
+    btnResetEdit:   $('#btnResetEdit'),
+    btnSave:        $('#btnSave'),
+    btnTheme:       $('#btnTheme'),
+    btnSettings:    $('#btnSettings'),
+    filters:        $('#filters'),
+    fBrightness:    $('#fBrightness'),
+    fContrast:      $('#fContrast'),
+    fSaturation:    $('#fSaturation'),
+    fBlur:          $('#fBlur'),
+    vBrightness:    $('#vBrightness'),
+    vContrast:      $('#vContrast'),
+    vSaturation:    $('#vSaturation'),
+    vBlur:          $('#vBlur'),
+    statusbar:      $('#statusbar'),
+    settingsPanel:  $('#settingsPanel'),
+    setChecker:     $('#setChecker'),
+    setZoom:        $('#setZoom'),
+    setQuality:     $('#setQuality'),
+    setReset:       $('#setReset')
+  };
+
+  /* ================= 常量 ================= */
+  const ALLOWED = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'ico', 'avif'];
+  const MIME_BY_EXT = {
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',
+    gif: 'image/gif', bmp: 'image/bmp', svg: 'image/svg+xml', ico: 'image/x-icon',
+    avif: 'image/avif'
+  };
+  // Canvas 能直接导出的格式（其余编辑后导出会转 PNG）
+  const CANVAS_EXPORT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
+  const LS_KEY = 'imgviewer-prefs-v1';
+  const MAX_PREVIEW = 4096;
+
+  /* ================= 状态 ================= */
+  const state = {
+    files: [],          // { id, name, ext, blob, url, img, w, h, size, edits }
+    activeId: null,
+    theme: 'dark',
+    settings: { checker: true, zoom: 'fit', quality: 0.92 }
+  };
+
+  /* ================= 工具函数 ================= */
+  const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+    ));
+  }
+  function extOf(name) {
+    const i = name.lastIndexOf('.');
+    return i > 0 ? name.slice(i + 1).toLowerCase() : '';
+  }
+  function baseOf(name) {
+    const i = name.lastIndexOf('.');
+    return i > 0 ? name.slice(0, i) : name;
+  }
+  function formatSize(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+  }
+  function timestamp() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  }
+
+  /* ================= 提示条 ================= */
+  let toastEl = null, toastTimer = null;
+  function toast(msg, type) {
+    if (!toastEl) {
+      toastEl = document.createElement('div');
+      toastEl.className = 'toast';
+      document.body.appendChild(toastEl);
+    }
+    toastEl.textContent = msg;
+    toastEl.className = 'toast show' + (type ? ' ' + type : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+  }
+
+  /* ================= 文件管理 ================= */
+  function getActive() {
+    return state.files.find((f) => f.id === state.activeId) || null;
+  }
+  function sortFiles() {
+    state.files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  }
+  function defaultEdits() {
+    return { rotate: 0, flipH: false, flipV: false, brightness: 1, contrast: 1, saturation: 1, blur: 0 };
+  }
+  function isEdited(f) {
+    const e = f.edits;
+    return (e.rotate % 360) !== 0 || e.flipH || e.flipV ||
+           e.brightness !== 1 || e.contrast !== 1 || e.saturation !== 1 || e.blur !== 0;
+  }
+
+  async function createImageFile(file) {
+    const ext = extOf(file.name);
+    if (ALLOWED.indexOf(ext) === -1) throw new Error('unsupported');
+
+    const buf = await file.arrayBuffer();
+    const mime = file.type || MIME_BY_EXT[ext] || 'application/octet-stream';
+    const blob = new Blob([buf], { type: mime });
+    const url = URL.createObjectURL(blob);
+
+    const img = new Image();
+    img.decoding = 'async';
+    await new Promise((res, rej) => {
+      img.onload = () => res();
+      img.onerror = () => rej(new Error('decode failed'));
+      img.src = url;
+    });
+
+    const w = img.naturalWidth || img.width || 400;
+    const h = img.naturalHeight || img.height || 300;
+
+    return {
+      id: uid(), name: file.name, ext: ext,
+      blob: blob, url: url, img: img,
+      w: w, h: h, size: buf.byteLength,
+      edits: defaultEdits()
+    };
+  }
+
+  /* ================= 渲染：列表 ================= */
+  function renderList() {
+    const list = els.fileList;
+    list.innerHTML = '';
+
+    if (!state.files.length) {
+      const div = document.createElement('div');
+      div.className = 'empty';
+      div.innerHTML = '还没有图片<br><span>点击右上角 ＋ 导入<br>或把图片拖进来</span>';
+      list.appendChild(div);
+      return;
+    }
+
+    state.files.forEach((f) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'file-item' + (f.id === state.activeId ? ' active' : '');
+      item.title = f.name;
+      item.innerHTML =
+        '<img class="thumb" src="' + f.url + '" alt="" loading="lazy">' +
+        '<span class="file-name">' + escapeHtml(f.name) + '</span>' +
+        '<span class="file-badge">' + escapeHtml(f.ext.toUpperCase()) + '</span>';
+      item.addEventListener('click', () => selectFile(f.id));
+      list.appendChild(item);
+    });
+  }
+
+  /* ================= 渲染：画布 ================= */
+  function paint(canvas, f, scale) {
+    const e = f.edits;
+    const swap = Math.abs(e.rotate % 180) === 90;
+    const outW = swap ? f.h : f.w;
+    const outH = swap ? f.w : f.h;
+
+    const cw = Math.max(1, Math.round(outW * scale));
+    const ch = Math.max(1, Math.round(outH * scale));
+
+    canvas.width = cw;
+    canvas.height = ch;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, cw, ch);
+
+    ctx.save();
+    ctx.translate(cw / 2, ch / 2);
+    ctx.rotate((e.rotate % 360) * Math.PI / 180);
+    ctx.scale(e.flipH ? -1 : 1, e.flipV ? -1 : 1);
+
+    const filters = [];
+    if (e.brightness !== 1) filters.push('brightness(' + e.brightness + ')');
+    if (e.contrast !== 1) filters.push('contrast(' + e.contrast + ')');
+    if (e.saturation !== 1) filters.push('saturate(' + e.saturation + ')');
+    if (e.blur > 0) filters.push('blur(' + e.blur + 'px)');
+    if (filters.length) ctx.filter = filters.join(' ');
+
+    ctx.drawImage(f.img, -f.w * scale / 2, -f.h * scale / 2, f.w * scale, f.h * scale);
+    ctx.restore();
+  }
+
+  let rafId = null;
+  function schedulePreview() {
+    if (rafId) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      renderPreview();
+    });
+  }
+
+  function renderPreview() {
+    const f = getActive();
+
+    if (!f) {
+      els.preview.style.display = 'none';
+      els.preview.width = 0;
+      els.preview.height = 0;
+      els.stageEmpty.style.display = '';
+      els.filters.classList.add('disabled');
+      return;
+    }
+
+    els.stageEmpty.style.display = 'none';
+    els.preview.style.display = 'block';
+    els.filters.classList.remove('disabled');
+
+    const e = f.edits;
+    const swap = Math.abs(e.rotate % 180) === 90;
+    const outW = swap ? f.h : f.w;
+    const outH = swap ? f.w : f.h;
+    const scale = Math.max(outW, outH) > MAX_PREVIEW ? MAX_PREVIEW / Math.max(outW, outH) : 1;
+
+    paint(els.preview, f, scale);
+    els.preview.classList.toggle('actual', state.settings.zoom === 'actual');
+  }
+
+  function updateStatus() {
+    const f = getActive();
+    const sb = els.statusbar;
+
+    if (!f) {
+      sb.innerHTML = '<span>未选择图片</span>';
+      return;
+    }
+
+    const e = f.edits;
+    const swap = Math.abs(e.rotate % 180) === 90;
+    const outW = swap ? f.h : f.w;
+    const outH = swap ? f.w : f.h;
+
+    sb.innerHTML =
+      '<span class="chip">' + escapeHtml(f.name) + '</span>' +
+      '<span>' + f.ext.toUpperCase() + '</span>' +
+      '<span>' + outW + ' × ' + outH + ' px</span>' +
+      '<span>' + formatSize(f.size) + '</span>' +
+      (isEdited(f) ? '<span class="warn">● 已编辑</span>' : '<span>未编辑</span>');
+  }
+
+  function syncFilterUI() {
+    const f = getActive();
+    if (!f) return;
+    const e = f.edits;
+    els.fBrightness.value = e.brightness;
+    els.vBrightness.textContent = Number(e.brightness).toFixed(2);
+    els.fContrast.value = e.contrast;
+    els.vContrast.textContent = Number(e.contrast).toFixed(2);
+    els.fSaturation.value = e.saturation;
+    els.vSaturation.textContent = Number(e.saturation).toFixed(2);
+    els.fBlur.value = e.blur;
+    els.vBlur.textContent = Number(e.blur).toFixed(1);
+  }
+
+  /* ================= 选择 / 切换 ================= */
+  function selectFile(id) {
+    if (state.activeId === id) return;
+    state.activeId = id;
+    renderList();
+    renderPreview();
+    syncFilterUI();
+    updateStatus();
+  }
+
+  /* ================= 编辑操作 ================= */
+  function applyEdit(mutator) {
+    const f = getActive();
+    if (!f) return toast('请先选择一张图片', 'warn');
+    mutator(f.edits);
+    renderPreview();
+    syncFilterUI();
+    updateStatus();
+  }
+
+  /* ================= 导入 ================= */
+  async function handleFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+
+    let added = 0, replaced = 0, skipped = 0;
+
+    for (const file of files) {
+      try {
+        const item = await createImageFile(file);
+        const idx = state.files.findIndex((f) => f.name === item.name);
+
+        if (idx >= 0) {
+          URL.revokeObjectURL(state.files[idx].url);
+          item.id = state.files[idx].id;   // 保留原 id，避免选中状态丢失
+          state.files[idx] = item;
+          replaced++;
+        } else {
+          state.files.push(item);
+        }
+        added++;
+      } catch (err) {
+        skipped++;
+      }
+    }
+
+    sortFiles();
+
+    if (!state.activeId && state.files.length) {
+      state.activeId = state.files[0].id;
+    }
+
+    renderList();
+    renderPreview();
+    syncFilterUI();
+    updateStatus();
+
+    const parts = [];
+    if (added) parts.push('导入 ' + added + ' 张');
+    if (replaced) parts.push('覆盖 ' + replaced + ' 张');
+    if (skipped) parts.push('跳过 ' + skipped + ' 个不支持的文件');
+    toast(parts.join('，') || '没有变化', skipped && !added ? 'warn' : undefined);
+  }
+
+  /* ================= 导出 ================= */
+  function canvasToBlob(canvas, type, quality) {
+    return new Promise((resolve) => {
+      try {
+        canvas.toBlob((b) => resolve(b), type, quality);
+      } catch (e) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function exportData(f) {
+    // 未编辑 → 原样输出原始字节，格式 100% 不变
+    if (!isEdited(f)) {
+      return { blob: f.blob, name: f.name, converted: false };
+    }
+
+    const canvas = document.createElement('canvas');
+    paint(canvas, f, 1);
+
+    const ext = f.ext;
+    const q = state.settings.quality;
+
+    if (CANVAS_EXPORT[ext]) {
+      const blob = await canvasToBlob(canvas, CANVAS_EXPORT[ext], q);
+      if (blob) return { blob: blob, name: f.name, converted: false };
+    }
+
+    // 其余格式（gif / bmp / ico / svg / avif）编辑后统一转 PNG
+    const blob = await canvasToBlob(canvas, 'image/png');
+    if (!blob) return { blob: f.blob, name: f.name, converted: false };
+    return { blob: blob, name: baseOf(f.name) + '.png', converted: true };
+  }
+
+  function download(filename, blob) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  async function saveCurrent() {
+    const f = getActive();
+    if (!f) return toast('请先选择一张图片', 'warn');
+
+    toast('正在导出…');
+    const { blob, name, converted } = await exportData(f);
+    download(name, blob);
+
+    if (converted) {
+      toast('该格式无法直接导出，已转换为 PNG：' + name, 'warn');
+    } else {
+      toast('已保存 ' + name);
+    }
+  }
+
+  /* ================= 极简 ZIP 打包（存储模式，无需压缩库） ================= */
+  const CRC_TABLE = (function () {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function crc32(bytes) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function buildZip(entries) {
+    const enc = new TextEncoder();
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+
+    const now = new Date();
+    const dosTime = ((now.getHours() & 0x1F) << 11) | ((now.getMinutes() & 0x3F) << 5) | ((now.getSeconds() >> 1) & 0x1F);
+    const dosDate = (((now.getFullYear() - 1980) & 0x7F) << 9) | (((now.getMonth() + 1) & 0x0F) << 5) | (now.getDate() & 0x1F);
+
+    entries.forEach(function (entry) {
+      const nameBytes = enc.encode(entry.name);
+      const data = entry.data;
+      const crc = crc32(data);
+      const size = data.length;
+
+      /* --- 本地文件头 --- */
+      const lh = new Uint8Array(30 + nameBytes.length);
+      const dv = new DataView(lh.buffer);
+      dv.setUint32(0, 0x04034b50, true);
+      dv.setUint16(4, 20, true);
+      dv.setUint16(6, 0x0800, true);      // UTF-8 文件名标志
+      dv.setUint16(8, 0, true);           // 存储（不压缩）
+      dv.setUint16(10, dosTime, true);
+      dv.setUint16(12, dosDate, true);
+      dv.setUint32(14, crc, true);
+      dv.setUint32(18, size, true);
+      dv.setUint32(22, size, true);
+      dv.setUint16(26, nameBytes.length, true);
+      dv.setUint16(28, 0, true);
+      lh.set(nameBytes, 30);
+
+      localParts.push(lh, data);
+
+      /* --- 中央目录记录 --- */
+      const cd = new Uint8Array(46 + nameBytes.length);
+      const dv2 = new DataView(cd.buffer);
+      dv2.setUint32(0, 0x02014b50, true);
+      dv2.setUint16(4, 20, true);
+      dv2.setUint16(6, 20, true);
+      dv2.setUint16(8, 0x0800, true);
+      dv2.setUint16(10, 0, true);
+      dv2.setUint16(12, dosTime, true);
+      dv2.setUint16(14, dosDate, true);
+      dv2.setUint32(16, crc, true);
+      dv2.setUint32(20, size, true);
+      dv2.setUint32(24, size, true);
+      dv2.setUint16(28, nameBytes.length, true);
+      dv2.setUint16(30, 0, true);
+      dv2.setUint16(32, 0, true);
+      dv2.setUint16(34, 0, true);
+      dv2.setUint16(36, 0, true);
+      dv2.setUint32(38, 0, true);
+      dv2.setUint32(42, offset, true);
+      cd.set(nameBytes, 46);
+
+      centralParts.push(cd);
+      offset += lh.length + size;
+    });
+
+    const centralSize = centralParts.reduce(function (a, b) { return a + b.length; }, 0);
+
+    /* --- 中央目录结束记录 --- */
+    const eocd = new Uint8Array(22);
+    const dv3 = new DataView(eocd.buffer);
+    dv3.setUint32(0, 0x06054b50, true);
+    dv3.setUint16(4, 0, true);
+    dv3.setUint16(6, 0, true);
+    dv3.setUint16(8, entries.length, true);
+    dv3.setUint16(10, entries.length, true);
+    dv3.setUint32(12, centralSize, true);
+    dv3.setUint32(16, offset, true);
+    dv3.setUint16(20, 0, true);
+
+    return new Blob(localParts.concat(centralParts, [eocd]), { type: 'application/zip' });
+  }
+
+  async function downloadZip() {
+    if (!state.files.length) return toast('没有图片可打包', 'warn');
+
+    toast('正在打包 ' + state.files.length + ' 张图片…');
+
+    const entries = [];
+    const usedNames = new Set();
+
+    for (const f of state.files) {
+      const res = await exportData(f);
+      const buf = new Uint8Array(await res.blob.arrayBuffer());
+
+      let name = res.name;
+      let i = 1;
+      while (usedNames.has(name)) {
+        name = baseOf(res.name) + '-' + (i++) + '.' + extOf(res.name);
+      }
+      usedNames.add(name);
+
+      entries.push({ name: name, data: buf });
+    }
+
+    const zipBlob = buildZip(entries);
+    download('图片打包-' + timestamp() + '.zip', zipBlob);
+    toast('已打包下载 ' + entries.length + ' 张图片');
+  }
+
+  /* ================= 删除 ================= */
+  function deleteCurrent() {
+    const f = getActive();
+    if (!f) return toast('没有可删除的图片', 'warn');
+    if (!confirm('确定删除「' + f.name + '」吗？此操作不可撤销。')) return;
+
+    const idx = state.files.findIndex((x) => x.id === f.id);
+    URL.revokeObjectURL(f.url);
+    state.files.splice(idx, 1);
+
+    const next = state.files[Math.min(idx, state.files.length - 1)] || null;
+    state.activeId = next ? next.id : null;
+
+    renderList();
+    renderPreview();
+    syncFilterUI();
+    updateStatus();
+    toast('已删除「' + f.name + '」');
+  }
+
+  function deleteAll() {
+    if (!state.files.length) return toast('没有图片可删除', 'warn');
+    if (!confirm('确定删除全部 ' + state.files.length + ' 张图片吗？此操作不可撤销。')) return;
+
+    state.files.forEach((f) => URL.revokeObjectURL(f.url));
+    state.files = [];
+    state.activeId = null;
+
+    renderList();
+    renderPreview();
+    updateStatus();
+    toast('已删除全部图片');
+  }
+
+  /* ================= 主题 & 设置 ================= */
+  function updateThemeButton() {
+    els.btnTheme.textContent = state.theme === 'dark' ? '🌙 夜间' : '☀️ 白昼';
+  }
+
+  function toggleTheme() {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = state.theme;
+    updateThemeButton();
+    savePrefs();
+  }
+
+  function applySettings() {
+    els.stage.classList.toggle('checker', !!state.settings.checker);
+    els.preview.classList.toggle('actual', state.settings.zoom === 'actual');
+  }
+
+  function syncSettingControls() {
+    els.setChecker.checked = !!state.settings.checker;
+    els.setZoom.value = state.settings.zoom;
+    els.setQuality.value = String(state.settings.quality);
+  }
+
+  function resetSettings() {
+    state.settings = { checker: true, zoom: 'fit', quality: 0.92 };
+    syncSettingControls();
+    applySettings();
+    savePrefs();
+    toast('已恢复默认显示设置');
+  }
+
+  function savePrefs() {
+    try {
+      localStorage.setItem(LS_KEY, JSON.stringify({
+        theme: state.theme,
+        settings: state.settings
+      }));
+    } catch (e) { /* ignore */ }
+  }
+
+  function loadPrefs() {
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      if (data.theme === 'dark' || data.theme === 'light') state.theme = data.theme;
+      if (data.settings && typeof data.settings === 'object') {
+        if (typeof data.settings.checker === 'boolean') state.settings.checker = data.settings.checker;
+        if (data.settings.zoom === 'fit' || data.settings.zoom === 'actual') state.settings.zoom = data.settings.zoom;
+        const q = Number(data.settings.quality);
+        if (q > 0 && q <= 1) state.settings.quality = q;
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  /* ================= 事件绑定 ================= */
+  function bindEvents() {
+    /* --- 导入 --- */
+    els.btnImport.addEventListener('click', () => els.fileInput.click());
+    els.fileInput.addEventListener('change', (e) => {
+      const files = Array.from(e.target.files);
+      els.fileInput.value = '';
+      handleFiles(files);
+    });
+
+    /* --- 编辑按钮 --- */
+    els.btnRotL.addEventListener('click', () => applyEdit((e) => { e.rotate = (e.rotate + 270) % 360; }));
+    els.btnRotR.addEventListener('click', () => applyEdit((e) => { e.rotate = (e.rotate + 90) % 360; }));
+    els.btnFlipH.addEventListener('click', () => applyEdit((e) => { e.flipH = !e.flipH; }));
+    els.btnFlipV.addEventListener('click', () => applyEdit((e) => { e.flipV = !e.flipV; }));
+    els.btnResetEdit.addEventListener('click', () => {
+      const f = getActive();
+      if (!f) return toast('请先选择一张图片', 'warn');
+      if (!isEdited(f)) return toast('当前图片没有编辑内容');
+      f.edits = defaultEdits();
+      renderPreview();
+      syncFilterUI();
+      updateStatus();
+      toast('已重置编辑');
+    });
+
+    /* --- 滤镜滑块 --- */
+    function onFilter() {
+      const f = getActive();
+      if (!f) return;
+      const e = f.edits;
+      e.brightness = Number(els.fBrightness.value);
+      e.contrast = Number(els.fContrast.value);
+      e.saturation = Number(els.fSaturation.value);
+      e.blur = Number(els.fBlur.value);
+
+      els.vBrightness.textContent = e.brightness.toFixed(2);
+      els.vContrast.textContent = e.contrast.toFixed(2);
+      els.vSaturation.textContent = e.saturation.toFixed(2);
+      els.vBlur.textContent = e.blur.toFixed(1);
+
+      schedulePreview();
+      updateStatus();
+    }
+    [els.fBrightness, els.fContrast, els.fSaturation, els.fBlur].forEach((el) => {
+      el.addEventListener('input', onFilter);
+    });
+
+    /* --- 保存 / 打包 / 删除 --- */
+    els.btnSave.addEventListener('click', saveCurrent);
+    els.btnZip.addEventListener('click', downloadZip);
+    els.btnDeleteAll.addEventListener('click', deleteAll);
+
+    /* --- 主题 / 设置 --- */
+    els.btnTheme.addEventListener('click', toggleTheme);
+    els.btnSettings.addEventListener('click', (e) => {
+      e.stopPropagation();
+      els.settingsPanel.hidden = !els.settingsPanel.hidden;
+    });
+    document.addEventListener('click', (e) => {
+      if (els.settingsPanel.hidden) return;
+      if (els.settingsPanel.contains(e.target)) return;
+      if (e.target === els.btnSettings || els.btnSettings.contains(e.target)) return;
+      els.settingsPanel.hidden = true;
+    });
+
+    els.setChecker.addEventListener('change', () => {
+      state.settings.checker = els.setChecker.checked;
+      applySettings();
+      savePrefs();
+    });
+    els.setZoom.addEventListener('change', () => {
+      state.settings.zoom = els.setZoom.value;
+      applySettings();
+      savePrefs();
+    });
+    els.setQuality.addEventListener('change', () => {
+      state.settings.quality = Number(els.setQuality.value);
+      savePrefs();
+    });
+    els.setReset.addEventListener('click', resetSettings);
+
+    /* --- 拖拽导入 --- */
+    let dragDepth = 0;
+
+    document.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      dragDepth++;
+      document.body.classList.add('dragging');
+    });
+    document.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    });
+    document.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) document.body.classList.remove('dragging');
+    });
+    document.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dragDepth = 0;
+      document.body.classList.remove('dragging');
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        handleFiles(e.dataTransfer.files);
+      }
+    });
+
+    /* --- 快捷键 --- */
+    document.addEventListener('keydown', (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === 's') {
+        e.preventDefault();
+        if (e.shiftKey) downloadZip();   // Ctrl+Shift+S 打包 zip
+        else saveCurrent();              // Ctrl+S 保存当前图片
+      }
+    });
+  }
+
+  /* ================= 初始化 ================= */
+  function init() {
+    loadPrefs();
+
+    document.documentElement.dataset.theme = state.theme;
+    updateThemeButton();
+    syncSettingControls();
+    applySettings();
+
+    renderList();
+    renderPreview();
+    updateStatus();
+
+    bindEvents();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
