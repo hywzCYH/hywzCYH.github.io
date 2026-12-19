@@ -21,65 +21,65 @@ jobs:
       matrix:
         include:
         - id: 1
-          start: '19200000000000'
-          end: '19219999999999'
+          start: '19600000000000'
+          end: '19619999999999'
         - id: 2
-          start: '19220000000000'
-          end: '19239999999999'
+          start: '19620000000000'
+          end: '19639999999999'
         - id: 3
-          start: '19240000000000'
-          end: '19259999999999'
+          start: '19640000000000'
+          end: '19659999999999'
         - id: 4
-          start: '19260000000000'
-          end: '19279999999999'
+          start: '19660000000000'
+          end: '19679999999999'
         - id: 5
-          start: '19280000000000'
-          end: '19299999999999'
+          start: '19680000000000'
+          end: '19699999999999'
         - id: 6
-          start: '19300000000000'
-          end: '19319999999999'
+          start: '19700000000000'
+          end: '19719999999999'
         - id: 7
-          start: '19320000000000'
-          end: '19339999999999'
+          start: '19720000000000'
+          end: '19739999999999'
         - id: 8
-          start: '19340000000000'
-          end: '19359999999999'
+          start: '19740000000000'
+          end: '19759999999999'
         - id: 9
-          start: '19360000000000'
-          end: '19379999999999'
+          start: '19760000000000'
+          end: '19779999999999'
         - id: 10
-          start: '19380000000000'
-          end: '19399999999999'
+          start: '19780000000000'
+          end: '19799999999999'
         - id: 11
-          start: '19400000000000'
-          end: '19419999999999'
+          start: '19800000000000'
+          end: '19819999999999'
         - id: 12
-          start: '19420000000000'
-          end: '19439999999999'
+          start: '19820000000000'
+          end: '19839999999999'
         - id: 13
-          start: '19440000000000'
-          end: '19459999999999'
+          start: '19840000000000'
+          end: '19859999999999'
         - id: 14
-          start: '19460000000000'
-          end: '19479999999999'
+          start: '19860000000000'
+          end: '19879999999999'
         - id: 15
-          start: '19480000000000'
-          end: '19499999999999'
+          start: '19880000000000'
+          end: '19899999999999'
         - id: 16
-          start: '19500000000000'
-          end: '19519999999999'
+          start: '19900000000000'
+          end: '19919999999999'
         - id: 17
-          start: '19520000000000'
-          end: '19539999999999'
+          start: '19920000000000'
+          end: '19939999999999'
         - id: 18
-          start: '19540000000000'
-          end: '19559999999999'
+          start: '19940000000000'
+          end: '19959999999999'
         - id: 19
-          start: '19560000000000'
-          end: '19579999999999'
+          start: '19960000000000'
+          end: '19979999999999'
         - id: 20
-          start: '19580000000000'
-          end: '19599999999999'
+          start: '19980000000000'
+          end: '19999999999999'
     steps:
       - uses: actions/checkout@v4
       - name: Build scanner
@@ -109,7 +109,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
 
-          output = Path("FTS19.219.6-results.txt")
+          output = Path("FTS19.620.0-results.txt")
           seen = set()
           with output.open("w", encoding="utf-8") as merged:
               for job in range(1, 21):
@@ -126,9 +126,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add FTS19.219.6-results.txt
+          git add FTS19.620.0-results.txt
           if git diff --cached --quiet; then
-            echo "FTS19.219.6-results.txt is unchanged."
+            echo "FTS19.620.0-results.txt is unchanged."
           else
             git commit -m "Add FTS scan results"
             for attempt in 1 2 3; do
