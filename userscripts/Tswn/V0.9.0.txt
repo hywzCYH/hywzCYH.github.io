@@ -1,0 +1,2088 @@
+// ==UserScript==
+// @name         TSWN-Score V0.9.0
+// @namespace    local.tswn.batch-score
+// @version      0.9.2
+// @description  TSWN 批量 Formal 评分工具
+// @include      https://shenjack.top:10007/static/tswn/examples/show.html*
+// @run-at       document-idle
+// @inject-into  page
+// @grant        none
+// ==/UserScript==
+
+(() => {
+  "use strict";
+
+  const PANEL_ID = "tswn-batch-score-panel";
+  const OPEN_BTN_ID = "tswn-open-btn";
+  const VERSION = "0.9.2";
+  const existingPanel = document.getElementById(PANEL_ID);
+  if (existingPanel?.dataset.version === VERSION) return;
+  existingPanel?.remove();
+  document.getElementById(OPEN_BTN_ID)?.remove();
+
+  const PAGE_BASE = new URL(".", location.href).href;
+  const METRICS = [
+    { key: "normalDuel", label: "普通单挑", code: "pd", defaultThreshold: 8700, enhanced: false, duel: true },
+    { key: "enhancedDuel", label: "强化单挑", code: "qd", defaultThreshold: 6200, enhanced: true, duel: true },
+    { key: "normalScore", label: "普通综合", code: "pp", defaultThreshold: 8000, enhanced: false, duel: false },
+    { key: "enhancedScore", label: "强化综合", code: "qp", defaultThreshold: 5700, enhanced: true, duel: false },
+  ];
+  const DISPLAY_METRICS = [METRICS[3], METRICS[1], METRICS[2], METRICS[0]]; // QP、QD、PP、PD
+  const BOARD_ORDER = ["QP", "QD", "PP", "PD", "SUM"];
+  const DEFAULT_TOTAL_THRESHOLD = 29000;
+  const DEFAULT_STRONG_THRESHOLD = {
+    enhancedScore: 6000,
+    enhancedDuel: 6800,
+    normalScore: 8400,
+    normalDuel: 9000,
+  };
+  const DEFAULT_STRONG_TOTAL = 30000;
+  const RUNS_PER_METRIC = 10000;
+  const CANCELLED = "批量评分已停止";
+  const WORKER_MAX_JOBS = 400;
+  const RANGE_LIMIT = 100000;
+  const STRONG_LOG_LIMIT = 1024;
+  const STRONG_LOG_THROTTLE_MS = 500;
+
+  const style = document.createElement("style");
+  style.textContent = `
+    #${PANEL_ID} {
+      width: 100%; height: 100%;
+      display: flex; flex-direction: column;
+      background: #0f172a; color: #e2e8f0;
+      border: 1px solid #64748b; border-radius: 10px;
+      box-shadow: 0 8px 32px #0008;
+      font: 14px/1.45 system-ui, sans-serif;
+      overflow: hidden;
+    }
+    @media (min-width: 720px) { #${PANEL_ID} { font-size: 15px; } }
+    #${PANEL_ID} * { box-sizing: border-box; }
+    #${PANEL_ID} .toolbar {
+      flex: 0 0 auto; display: flex; gap: 4px; padding: 8px;
+      border-bottom: 1px solid #334155; background: #1e293b;
+      border-radius: 10px 10px 0 0; align-items: center;
+    }
+    #${PANEL_ID} .tab-btn {
+      padding: 8px 14px; border: 0; border-radius: 6px;
+      background: transparent; color: #cbd5e1; cursor: pointer;
+      font: inherit; font-weight: 600;
+    }
+    #${PANEL_ID} .tab-btn.active { background: #2563eb; color: white; }
+    #${PANEL_ID} .tab-btn:disabled { opacity: .5; cursor: not-allowed; }
+    #${PANEL_ID} .close-btn {
+      margin-left: auto; padding: 8px 14px; border: 0; border-radius: 6px;
+      background: #b91c1c; color: white; cursor: pointer;
+      font: inherit; font-weight: 600;
+    }
+    #${PANEL_ID} .tab-content {
+      flex: 1 1 auto; min-height: 0;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    #${PANEL_ID} .tab-content[hidden] { display: none !important; }
+
+    #${PANEL_ID} .page-toolbar {
+      flex: 0 0 auto;
+      display: flex; flex-wrap: wrap; gap: 6px;
+      padding: 6px 8px;
+      border-bottom: 1px solid #334155;
+      background: #172033;
+    }
+
+    #${PANEL_ID} .input-area {
+      flex: 1 1 auto; min-height: 60px;
+      display: flex; flex-direction: column;
+      padding: 8px; gap: 6px; overflow: hidden;
+    }
+    #${PANEL_ID} .input-textarea {
+      flex: 1 1 auto; min-height: 100px; width: 100%; padding: 10px;
+      background: #1e293b; color: #e2e8f0;
+      border: 1px solid #475569; border-radius: 6px;
+      font: 13px/1.45 ui-monospace, monospace; resize: none;
+    }
+    #${PANEL_ID} .metric-options {
+      flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 6px;
+      padding: 6px; border: 1px solid #334155; border-radius: 6px;
+      background: #1e293b;
+    }
+    #${PANEL_ID} .metric-options label {
+      display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+    }
+    #${PANEL_ID} .metric-options input { accent-color: #22c55e; }
+    #${PANEL_ID} progress { width: 100%; height: 10px; flex: 0 0 auto; }
+    #${PANEL_ID} .status {
+      flex: 0 0 auto; min-height: 1.4em; overflow-wrap: anywhere;
+    }
+    #${PANEL_ID} .self-check-log {
+      flex: 0 0 auto; max-height: 160px; overflow: auto; margin: 0;
+      padding: 6px; border: 1px solid #475569; border-radius: 6px;
+      background: #1e293b; color: #e2e8f0;
+      font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap;
+    }
+    #${PANEL_ID} .self-check-log[hidden] { display: none !important; }
+    #${PANEL_ID} .bottom-actions {
+      flex: 0 0 auto;
+      display: flex; flex-wrap: wrap; gap: 6px; padding: 8px;
+      border-top: 1px solid #334155; background: #1e293b;
+      border-radius: 0 0 10px 10px;
+      margin-bottom: 15vh;
+    }
+    #${PANEL_ID} button {
+      border: 0; border-radius: 5px; padding: 7px 10px; cursor: pointer;
+      color: white; background: #2563eb; font: inherit;
+    }
+    #${PANEL_ID} button.secondary { background: #475569; }
+    #${PANEL_ID} button.stop { background: #b91c1c; }
+    #${PANEL_ID} button:disabled { opacity: .5; cursor: not-allowed; }
+    #${PANEL_ID} button.start-button {
+      appearance: none; -webkit-appearance: none;
+      display: inline-flex; visibility: visible;
+      flex: 0 0 auto; width: auto; min-height: 36px; padding: 7px 10px;
+      align-items: center; justify-content: center;
+      border: 2px solid #86efac; border-radius: 7px;
+      background: #15803d; color: white; font-size: 14px; font-weight: 700;
+    }
+
+    #${PANEL_ID} .filter-tab {
+      flex: 1 1 auto; min-height: 0;
+      display: flex; flex-direction: column;
+      padding: 8px; gap: 8px; overflow: auto;
+    }
+    #${PANEL_ID} .mode-switch { flex: 0 0 auto; display: flex; gap: 6px; }
+    #${PANEL_ID} .mode-btn {
+      padding: 7px 14px; background: #334155; color: #cbd5e1;
+      border-radius: 5px; cursor: pointer; font: inherit; font-weight: 600;
+    }
+    #${PANEL_ID} .mode-btn.active { background: #0ea5e9; color: white; }
+    #${PANEL_ID} .mode-content {
+      flex: 1 1 auto; min-height: 0;
+      display: flex; flex-direction: column; gap: 8px; overflow: auto;
+    }
+    #${PANEL_ID} .mode-content[hidden] { display: none !important; }
+    #${PANEL_ID} .section {
+      flex: 0 0 auto;
+      border: 1px solid #334155; border-radius: 6px;
+      background: #1e293b; padding: 8px;
+    }
+    #${PANEL_ID} .section h4 {
+      margin: 0 0 6px; font-size: 13px; color: #93c5fd;
+    }
+    #${PANEL_ID} .threshold-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 6px;
+    }
+    #${PANEL_ID} .threshold-grid label {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      font-size: 13px;
+    }
+    #${PANEL_ID} .threshold-grid input,
+    #${PANEL_ID} .gen-input {
+      width: 90px; min-height: 32px; padding: 5px 7px;
+      border: 1px solid #64748b; border-radius: 5px;
+      background: #0f172a; color: #e2e8f0; font: inherit;
+    }
+    #${PANEL_ID} .gen-input.wide { width: 120px; }
+    #${PANEL_ID} .gen-row {
+      display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    }
+    #${PANEL_ID} .gen-row label {
+      display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+    }
+    #${PANEL_ID} .distribution-list {
+      max-height: 220px; overflow: auto;
+      font: 12px/1.45 ui-monospace, monospace;
+      white-space: pre-wrap;
+      background: #0f172a; border: 1px solid #334155; border-radius: 5px;
+      padding: 6px;
+    }
+    #${PANEL_ID} .top1-panel {
+      margin: 0; padding: 10px 12px;
+      border: 1px solid #fbbf24; border-radius: 8px;
+      background: linear-gradient(135deg, #3b2f0b, #111827);
+      color: #fde68a;
+      box-shadow: 0 0 0 1px #f59e0b33, 0 6px 18px #0006;
+    }
+    #${PANEL_ID} .top1-panel[hidden] { display: none !important; }
+    #${PANEL_ID} .top1-panel h4 { margin: 0 0 8px; color: #fcd34d; font-size: 14px; }
+    #${PANEL_ID} .top1-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 8px;
+    }
+    #${PANEL_ID} .top1-item {
+      display: flex; flex-direction: column; gap: 2px;
+      padding: 7px 9px; border: 1px solid #f59e0b66; border-radius: 6px;
+      background: #111827cc;
+    }
+    #${PANEL_ID} .top1-item span:first-child { color: #fcd34d; font-size: 12px; }
+    #${PANEL_ID} .top1-item strong { color: #fff7cc; font-size: 15px; }
+    #${PANEL_ID} .top1-item .name { color: #a7f3d0; font-size: 12px; }
+
+    #${PANEL_ID} .result-details {
+      border: 1px solid #334155; border-radius: 6px;
+      padding: 6px 8px; margin-bottom: 6px;
+      background: #1e293b;
+    }
+    #${PANEL_ID} .result-details > summary {
+      cursor: pointer; color: #93c5fd; font-weight: 600;
+    }
+    #${PANEL_ID} .result-list {
+      margin-top: 6px; font: 12px/1.45 ui-monospace, monospace;
+      white-space: pre-wrap;
+      background: #0f172a; border: 1px solid #334155; border-radius: 5px;
+      padding: 6px; max-height: 260px; overflow: auto;
+    }
+    #${PANEL_ID} .progress-row {
+      flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
+      font: 12px/1.45 ui-monospace, monospace;
+    }
+    #${PANEL_ID} .progress-row progress { flex: 1 1 auto; height: 8px; }
+
+    #${PANEL_ID} .extract-tab {
+      flex: 1 1 auto; min-height: 0;
+      display: flex; flex-direction: column;
+      padding: 8px; gap: 6px; overflow: hidden;
+    }
+    #${PANEL_ID} .extract-tab label { font-size: 13px; color: #93c5fd; }
+    #${PANEL_ID} .extract-tab textarea {
+      width: 100%; min-height: 90px; padding: 8px;
+      background: #1e293b; color: #e2e8f0;
+      border: 1px solid #475569; border-radius: 6px;
+      font: 13px/1.45 ui-monospace, monospace; resize: vertical;
+    }
+    #${PANEL_ID} .extract-tab textarea.grow { flex: 1 1 auto; min-height: 100px; }
+    #${PANEL_ID} .extract-row {
+      display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+    }
+    #${PANEL_ID} .extract-row input {
+      flex: 1 1 160px; min-width: 100px;
+      min-height: 32px; padding: 5px 7px;
+      border: 1px solid #64748b; border-radius: 5px;
+      background: #0f172a; color: #e2e8f0; font: inherit;
+    }
+
+    #${PANEL_ID} .strong-log-tab {
+      flex: 1 1 auto; min-height: 0;
+      display: flex; flex-direction: column;
+      padding: 8px; gap: 6px; overflow: hidden;
+    }
+    #${PANEL_ID} .strong-log-info {
+      flex: 0 0 auto; color: #93c5fd; font-size: 13px;
+    }
+    #${PANEL_ID} .strong-log-pre {
+      flex: 1 1 auto; min-height: 0;
+      overflow: auto; margin: 0;
+      padding: 8px;
+      background: #0f172a; color: #e2e8f0;
+      border: 1px solid #334155; border-radius: 5px;
+      font: 12px/1.45 ui-monospace, monospace;
+      white-space: pre-wrap;
+    }
+  `;
+
+  const panel = document.createElement("section");
+  panel.id = PANEL_ID;
+  panel.dataset.version = VERSION;
+  panel.style.setProperty("all", "initial", "important");
+  panel.style.setProperty("position", "fixed", "important");
+  panel.style.setProperty("top", "12px", "important");
+  panel.style.setProperty("right", "12px", "important");
+  panel.style.setProperty("width", "min(520px, calc(100vw - 24px))", "important");
+  panel.style.setProperty("height", "min(96vh, 1000px)", "important");
+  panel.style.setProperty("z-index", "2147483647", "important");
+  panel.style.setProperty("display", "block", "important");
+  panel.style.setProperty("visibility", "visible", "important");
+  panel.style.setProperty("pointer-events", "auto", "important");
+
+  const shadowRoot = panel.attachShadow({ mode: "open" });
+  shadowRoot.append(style);
+
+  const panelContent = document.createElement("section");
+  panelContent.id = PANEL_ID;
+  panelContent.dataset.version = VERSION;
+
+  panelContent.innerHTML = `
+    <nav class="toolbar">
+      <button class="tab-btn active" type="button" data-tab="input">输入名字</button>
+      <button class="tab-btn" type="button" data-tab="filter">筛选结果</button>
+      <button class="tab-btn" type="button" data-tab="extract">除杂提取</button>
+      <button class="tab-btn" type="button" data-tab="strong-log">播豹日志</button>
+      <button class="close-btn" type="button" title="隐藏面板但继续任务">关闭</button>
+    </nav>
+
+    <div class="tab-content" data-tab="input">
+      <div class="input-area">
+        <textarea class="input-textarea" aria-label="每行一个名字或号码" placeholder="每行一个名字/号码"></textarea>
+        <div class="metric-options" role="group" aria-label="选择要计算的评分项目">
+          <label><input class="select-all" type="checkbox" checked> 全选四项</label>
+          ${METRICS.map(metric =>
+            `<label><input class="metric-choice" type="checkbox" value="${metric.key}" checked> ${metric.label}</label>`
+          ).join("")}
+        </div>
+        <progress class="progress-bar" max="1" value="0"></progress>
+        <p class="status" role="status">就绪</p>
+        <pre class="self-check-log" hidden></pre>
+      </div>
+      <div class="bottom-actions">
+        <button class="import-file secondary" type="button">导入 TXT</button>
+        <input class="input-file" type="file" accept=".txt,text/plain" hidden>
+        <button class="paste-input secondary" type="button">一键粘贴</button>
+        <button class="copy-input secondary" type="button">复制</button>
+        <button class="clear-input secondary" type="button">清空输入</button>
+        <button class="clear-output secondary" type="button">删除输出</button>
+        <button class="self-check secondary" type="button">自检</button>
+        <button class="start-button" type="button">▶ 开始批量评分</button>
+        <button class="pause secondary" type="button" disabled>暂停</button>
+        <button class="stop" type="button" disabled>停止</button>
+        <button class="export secondary" type="button" disabled>下载 TXT</button>
+      </div>
+    </div>
+
+    <div class="tab-content" data-tab="filter" hidden>
+      <div class="page-toolbar">
+        <button class="filter-copy secondary" type="button">一键复制</button>
+        <button class="filter-download secondary" type="button">下载 TXT</button>
+        <button class="filter-clear secondary" type="button">清空</button>
+      </div>
+      <div class="filter-tab">
+        <div class="mode-switch" role="group" aria-label="筛选模式">
+          <button class="mode-btn active" type="button" data-mode="normal">正常模式</button>
+          <button class="mode-btn" type="button" data-mode="min">最小值模式</button>
+        </div>
+
+        <div class="mode-content" data-mode="normal">
+          <div class="section">
+            <h4>最低阈值（筛选通过）</h4>
+            <div class="threshold-grid">
+              ${DISPLAY_METRICS.map(metric => `
+                <label>${metric.label}（${metric.code}）≥
+                  <input class="threshold" type="number" step="any" data-metric="${metric.key}" value="${metric.defaultThreshold}">
+                </label>
+              `).join("")}
+              <label>四项总分 ≥
+                <input class="total-threshold" type="number" step="any" value="${DEFAULT_TOTAL_THRESHOLD}">
+              </label>
+            </div>
+          </div>
+
+          <div class="section">
+            <h4>强号筛选（进入播豹日志，最多 ${STRONG_LOG_LIMIT} 行）</h4>
+            <div class="threshold-grid">
+              ${DISPLAY_METRICS.map(metric => `
+                <label>${metric.label}（${metric.code}）≥
+                  <input class="strong-threshold" type="number" step="any" data-metric="${metric.key}" value="${DEFAULT_STRONG_THRESHOLD[metric.key]}">
+                </label>
+              `).join("")}
+              <label>四项总分 ≥
+                <input class="strong-total-threshold" type="number" step="any" value="${DEFAULT_STRONG_TOTAL}">
+              </label>
+            </div>
+          </div>
+
+          <div class="section">
+            <h4>评分分布（每项 100 分一档，从最低阈值开始；总分 500 分一档）</h4>
+            <div class="distribution-list"></div>
+          </div>
+
+          <div class="section">
+            <h4>输出格式</h4>
+            <div class="gen-row">
+              <label><input type="radio" name="normal-output" value="detailed" checked> 详细（阈值筛选）</label>
+              <label><input type="radio" name="normal-output" value="concise"> 精简（榜单）</label>
+            </div>
+            <div class="gen-row" style="margin-top:6px;">
+              <span class="hint">精简榜选择：</span>
+              <label><input type="checkbox" class="board-choice" value="QP" checked> QP</label>
+              <label><input type="checkbox" class="board-choice" value="QD" checked> QD</label>
+              <label><input type="checkbox" class="board-choice" value="PP" checked> PP</label>
+              <label><input type="checkbox" class="board-choice" value="PD" checked> PD</label>
+              <label><input type="checkbox" class="board-choice" value="SUM" checked> SUM</label>
+            </div>
+            <div class="gen-row" style="margin-top:6px;">
+              <button class="export-boards secondary" type="button">导出 5 榜 TXT</button>
+            </div>
+          </div>
+
+          <div class="progress-row">
+            <progress class="filter-progress" max="1" value="0"></progress>
+            <span class="filter-elapsed"></span>
+          </div>
+
+          <div class="top1-panel">
+            <h4>Top1 最高分</h4>
+            <div class="top1-grid"></div>
+          </div>
+
+          <div class="filter-results"></div>
+        </div>
+
+        <div class="mode-content" data-mode="min" hidden>
+          <div class="section">
+            <h4>生成号</h4>
+            <div class="gen-row">
+              <label>起始 <input class="gen-start gen-input" type="number" step="1" min="0" value="1"></label>
+              <label>结束 <input class="gen-end gen-input" type="number" step="1" min="0" value="100"></label>
+              <label>填充 <input class="gen-pad gen-input" type="number" step="1" min="0" max="10" value="0"></label>
+              <label>战队名 <input class="gen-team gen-input wide" type="text" value="HYWZ"></label>
+            </div>
+            <div class="gen-row" style="margin-top:6px;">
+              <button class="generate-and-run" type="button">生成并开始测评</button>
+            </div>
+          </div>
+
+          <div class="progress-row">
+            <progress class="min-progress" max="1" value="0"></progress>
+            <span class="min-elapsed"></span>
+          </div>
+
+          <div class="min-results"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-content" data-tab="extract" hidden>
+      <div class="page-toolbar">
+        <button class="extract-paste secondary" type="button">一键粘贴</button>
+        <button class="extract-copy-top secondary" type="button">复制输出</button>
+        <button class="extract-download secondary" type="button">下载 TXT</button>
+        <button class="extract-clear-out secondary" type="button">清除输出</button>
+        <button class="extract-clear-all secondary" type="button">清空</button>
+      </div>
+      <div class="extract-tab">
+        <label>输入文本（识别 @ 前后字符串）</label>
+        <textarea class="extract-input grow" placeholder="例如：foo@HYWZ bar@UVW"></textarea>
+        <div class="extract-row">
+          <label>前缀</label>
+          <input class="extract-prefix" type="text" placeholder="例如：前缀">
+          <button class="extract-btn" type="button">提取</button>
+        </div>
+        <label>输出（一行一个）</label>
+        <textarea class="extract-output grow" readonly></textarea>
+        <div class="extract-row">
+          <button class="extract-copy secondary" type="button">复制输出</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-content" data-tab="strong-log" hidden>
+      <div class="page-toolbar">
+        <button class="strong-copy secondary" type="button">一键复制</button>
+        <button class="strong-download secondary" type="button">下载 TXT</button>
+        <button class="strong-clear secondary" type="button">清空</button>
+      </div>
+      <div class="strong-log-tab">
+        <p class="strong-log-info">播豹日志（强号筛选通过项，最多 ${STRONG_LOG_LIMIT} 行）</p>
+        <pre class="strong-log-pre"></pre>
+      </div>
+    </div>
+  `;
+  shadowRoot.append(panelContent);
+  document.documentElement.append(panel);
+
+  const openBtn = document.createElement("button");
+  openBtn.id = OPEN_BTN_ID;
+  openBtn.type = "button";
+  openBtn.textContent = "开启";
+  openBtn.style.setProperty("position", "fixed", "important");
+  openBtn.style.setProperty("top", "12px", "important");
+  openBtn.style.setProperty("right", "12px", "important");
+  openBtn.style.setProperty("padding", "8px 14px", "important");
+  openBtn.style.setProperty("background", "#0ea5e9", "important");
+  openBtn.style.setProperty("color", "white", "important");
+  openBtn.style.setProperty("border", "0", "important");
+  openBtn.style.setProperty("border-radius", "6px", "important");
+  openBtn.style.setProperty("cursor", "move", "important");
+  openBtn.style.setProperty("user-select", "none", "important");
+  openBtn.style.setProperty("font", "700 13px/1.2 system-ui, sans-serif", "important");
+  openBtn.style.setProperty("box-shadow", "0 4px 16px #0008", "important");
+  openBtn.style.setProperty("z-index", "2147483646", "important");
+  openBtn.style.setProperty("touch-action", "none", "important");
+  openBtn.style.setProperty("display", "none", "important");
+  document.documentElement.append(openBtn);
+
+  const $ = selector => shadowRoot.querySelector(selector);
+  const $$ = selector => [...shadowRoot.querySelectorAll(selector)];
+
+  const tabButtons = $$(".tab-btn");
+  const tabContents = $$(".tab-content");
+  const closeBtn = $(".close-btn");
+
+  const input = $(".input-textarea");
+  const selectAllCheckbox = $(".select-all");
+  const metricCheckboxes = $$(".metric-choice");
+  const progressBars = $$(".progress-bar");
+  const statusEl = $(".status");
+  const selfCheckLogEl = $(".self-check-log");
+
+  const importFileButton = $(".import-file");
+  const inputFile = $(".input-file");
+  const pasteInputButton = $(".paste-input");
+  const copyInputButton = $(".copy-input");
+  const clearInputButton = $(".clear-input");
+  const clearOutputButton = $(".clear-output");
+  const selfCheckButton = $(".self-check");
+  const startButton = $(".start-button");
+  const pauseButton = $(".pause");
+  const stopButton = $(".stop");
+  const exportButton = $(".export");
+
+  const modeButtons = $$(".mode-btn");
+  const modeContents = $$(".mode-content");
+
+  const thresholdInputs = $$(".threshold");
+  const totalThresholdInput = $(".total-threshold");
+  const strongThresholdInputs = $$(".strong-threshold");
+  const strongTotalThresholdInput = $(".strong-total-threshold");
+  const distributionEl = $(".distribution-list");
+  const normalOutputRadios = $$('input[name="normal-output"]');
+  const boardChoiceCheckboxes = $$(".board-choice");
+  const exportBoardsButton = $(".export-boards");
+  const filterProgress = $(".filter-progress");
+  const filterElapsed = $(".filter-elapsed");
+  const top1Panel = $(".top1-panel");
+  const top1Grid = $(".top1-grid");
+  const filterResultsEl = $(".filter-results");
+
+  const genStartInput = $(".gen-start");
+  const genEndInput = $(".gen-end");
+  const genPadInput = $(".gen-pad");
+  const genTeamInput = $(".gen-team");
+  const generateAndRunButton = $(".generate-and-run");
+  const minProgress = $(".min-progress");
+  const minElapsed = $(".min-elapsed");
+  const minResultsEl = $(".min-results");
+
+  const extractInput = $(".extract-input");
+  const extractPrefix = $(".extract-prefix");
+  const extractBtn = $(".extract-btn");
+  const extractOutput = $(".extract-output");
+  const extractCopy = $(".extract-copy");
+
+  const strongLogPre = $(".strong-log-pre");
+
+  const filterCopyBtn = $(".filter-copy");
+  const filterDownloadBtn = $(".filter-download");
+  const filterClearBtn = $(".filter-clear");
+
+  const extractPasteBtn = $(".extract-paste");
+  const extractCopyTopBtn = $(".extract-copy-top");
+  const extractDownloadBtn = $(".extract-download");
+  const extractClearOutBtn = $(".extract-clear-out");
+  const extractClearAllBtn = $(".extract-clear-all");
+
+  const strongCopyBtn = $(".strong-copy");
+  const strongDownloadBtn = $(".strong-download");
+  const strongClearBtn = $(".strong-clear");
+
+  const workerSource = `
+    import { runScoreTest } from ${JSON.stringify(PAGE_BASE + "show-score-test.js")};
+    import { ensureApi } from ${JSON.stringify(PAGE_BASE + "show-wasm.js")};
+    let apiPromise;
+    self.onmessage = async ({ data }) => {
+      try {
+        if (data.type === "ready-check") {
+          self.postMessage({ type: "ready", jobId: data.jobId });
+          return;
+        }
+        if (!apiPromise) {
+          const info = { textContent: "" };
+          apiPromise = ensureApi(info, info, info);
+        }
+        const api = await apiPromise;
+        if (data.type === "self-check") {
+          if (typeof api.ScoreTestSession !== "function") {
+            throw new Error("WASM 未导出 ScoreTestSession");
+          }
+          const session = new api.ScoreTestSession("TSWN 自检", false);
+          try {
+            session.step(1);
+            const progress = session.progress();
+            if (progress.completed < 1 || !Number.isFinite(progress.score)) {
+              throw new Error("WASM 评分会话未返回有效结果");
+            }
+            self.postMessage({
+              type: "self-check-result",
+              jobId: data.jobId,
+              completed: progress.completed,
+              score: progress.score,
+            });
+          } finally {
+            session.free();
+          }
+          return;
+        }
+        runScoreTest(api, data.scoreInput, progress => {
+          self.postMessage({ type: "checkpoint", jobId: data.jobId, progress });
+        });
+      } catch (error) {
+        self.postMessage({
+          type: "error",
+          jobId: data.jobId,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    };
+  `;
+
+  let running = false;
+  let paused = false;
+  let stopRequested = false;
+  let worker = null;
+  let workerUrl = null;
+  let workerFailure = null;
+  let workerJobCount = 0;
+  let workerReadyReject = null;
+  let currentJob = null;
+  let jobSequence = 0;
+  let completedSimulations = 0;
+  let totalSimulations = 0;
+  let runStartedAt = 0;
+  let completedNames = [];
+  let currentMode = "normal";
+  let strongLogEntries = [];
+  let strongLogDirty = false;
+  let strongLogLastUpdate = 0;
+  const openDetailKeys = new Set();
+
+  function updatePanelWidth() {
+    const landscape = window.innerWidth > window.innerHeight;
+    const base = landscape ? 1040 : 780;
+    const width = Math.min(base, window.innerWidth - 24);
+    panel.style.setProperty("width", `${width}px`, "important");
+  }
+
+  function downloadText(filename, content) {
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  function formatDuration(milliseconds) {
+    return `${(milliseconds / 1000).toFixed(2)} 秒`;
+  }
+
+  function setStatus(message) {
+    statusEl.textContent = message;
+  }
+
+  function yieldToMainThread(milliseconds = 20) {
+    return new Promise(resolve => setTimeout(resolve, milliseconds));
+  }
+
+  function getSelectedMetrics() {
+    const selectedKeys = new Set(
+      metricCheckboxes.filter(cb => cb.checked).map(cb => cb.value)
+    );
+    return METRICS.filter(metric => selectedKeys.has(metric.key));
+  }
+
+  function updateSelectAllCheckbox() {
+    const selectedCount = metricCheckboxes.filter(cb => cb.checked).length;
+    selectAllCheckbox.checked = selectedCount === metricCheckboxes.length;
+    selectAllCheckbox.indeterminate = selectedCount > 0 &&
+      selectedCount < metricCheckboxes.length;
+  }
+
+  function switchTab(tabName) {
+    tabButtons.forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.tab === tabName);
+    });
+    tabContents.forEach(content => {
+      content.hidden = content.dataset.tab !== tabName;
+    });
+  }
+
+  function switchMode(modeName) {
+    currentMode = modeName;
+    modeButtons.forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.mode === modeName);
+    });
+    modeContents.forEach(content => {
+      content.hidden = content.dataset.mode !== modeName;
+    });
+    renderAll();
+  }
+
+  function getNormalOutputFormat() {
+    const checked = normalOutputRadios.find(radio => radio.checked);
+    return checked ? checked.value : "detailed";
+  }
+
+  function getSelectedBoards() {
+    return new Set(
+      boardChoiceCheckboxes.filter(cb => cb.checked).map(cb => cb.value)
+    );
+  }
+
+  function readThresholdValue(inputEl) {
+    const raw = inputEl.value.trim();
+    const value = Number(raw);
+    return { valid: raw !== "" && Number.isFinite(value), value };
+  }
+
+  function readAllNormalThresholds() {
+    const perMetric = {};
+    let allValid = true;
+    for (const inputEl of thresholdInputs) {
+      const key = inputEl.dataset.metric;
+      const parsed = readThresholdValue(inputEl);
+      perMetric[key] = parsed;
+      if (!parsed.valid) allValid = false;
+    }
+    const total = readThresholdValue(totalThresholdInput);
+    if (!total.valid) allValid = false;
+    return { perMetric, total, allValid };
+  }
+
+  function readAllStrongThresholds() {
+    const perMetric = {};
+    for (const inputEl of strongThresholdInputs) {
+      perMetric[inputEl.dataset.metric] = readThresholdValue(inputEl);
+    }
+    const total = readThresholdValue(strongTotalThresholdInput);
+    return { perMetric, total };
+  }
+
+  function getFullFourScore(item) {
+    let sum = 0;
+    for (const metric of DISPLAY_METRICS) {
+      const score = Number(item.metrics[metric.key]?.score);
+      if (!Number.isFinite(score)) return null;
+      sum += score;
+    }
+    return sum;
+  }
+
+  function getMainSkillSummary(result) {
+    const skills = [...(result.skills || [])]
+      .map(skill => ({
+        ...skill,
+        frequency: Number(skill.frequency),
+        message: String(skill.message)
+          .replace(/\[[012]\]|\[s_[a-z0-9_]+\]/g, "")
+          .trim(),
+      }))
+      .filter(skill => Number.isFinite(skill.frequency));
+    const mainSkills = skills.filter(skill => skill.frequency >= 100);
+    if (mainSkills.length === 0 && skills.length > 0) {
+      mainSkills.push(
+        [...skills].sort(
+          (a, b) => b.frequency - a.frequency || b.count - a.count ||
+            a.message.localeCompare(b.message)
+        )[0]
+      );
+    }
+    return mainSkills.length
+      ? mainSkills.map(skill => {
+        const label = /回避|闪避|躲避|evade|dodge/i.test(skill.message)
+          ? "回避"
+          : skill.message || "未命名技能";
+        return `${label}（${skill.frequency.toFixed(2)}%）`;
+      }).join("、")
+      : "无技能记录";
+  }
+
+  function getFirstSkillName(result) {
+    if (!result) return "—";
+    const skills = [...(result.skills || [])]
+      .map(skill => ({
+        ...skill,
+        frequency: Number(skill.frequency),
+        count: Number(skill.count),
+        message: String(skill.message)
+          .replace(/\[[012]\]|\[s_[a-z0-9_]+\]/g, "")
+          .trim(),
+      }))
+      .filter(skill => Number.isFinite(skill.frequency));
+    if (!skills.length) return "—";
+    const sorted = skills.sort(
+      (a, b) => b.frequency - a.frequency || b.count - a.count ||
+        a.message.localeCompare(b.message)
+    );
+    const top = sorted[0];
+    if (/回避|闪避|躲避|evade|dodge/i.test(top.message)) return "回避";
+    return top.message || "—";
+  }
+
+  function getLowestScoreResults() {
+    const metricResults = DISPLAY_METRICS.map(metric => {
+      const matches = completedNames
+        .map(item => ({
+          item,
+          score: Number(item.metrics[metric.key]?.score),
+        }))
+        .filter(result => Number.isFinite(result.score));
+      if (matches.length === 0) {
+        return { metric, lowestScore: null, matches: [] };
+      }
+      const lowestScore = matches.reduce(
+        (min, result) => Math.min(min, result.score),
+        Infinity
+      );
+      const lowestMatches = matches
+        .filter(result => result.score === lowestScore)
+        .sort((a, b) => a.item.name.localeCompare(b.item.name));
+      return { metric, lowestScore, matches: lowestMatches };
+    });
+
+    const totalResults = completedNames
+      .map(item => ({ item, totalScore: getFullFourScore(item) }))
+      .filter(result => Number.isFinite(result.totalScore));
+    const lowestTotal = totalResults.length
+      ? totalResults.reduce((min, r) => Math.min(min, r.totalScore), Infinity)
+      : null;
+    const lowestTotalMatches = totalResults
+      .filter(result => result.totalScore === lowestTotal)
+      .sort((a, b) => a.item.name.localeCompare(b.item.name));
+
+    return { metricResults, lowestTotal, lowestTotalMatches };
+  }
+
+  function formatLowestResultsText() {
+    const lowest = getLowestScoreResults();
+    const lines = [
+      "# TSWN-Score 评分榜单（最小值模式）",
+      `站点：${location.origin}`,
+      `导出时间：${new Date().toLocaleString()}`,
+      "",
+    ];
+    for (const { metric, lowestScore, matches } of lowest.metricResults) {
+      lines.push(`## ${metric.label}（${metric.code}）`);
+      if (matches.length === 0) {
+        lines.push("暂无评分结果。");
+        lines.push("");
+        continue;
+      }
+      lines.push(`最低分：${Math.round(lowestScore)} / 10000`);
+      matches.forEach(({ item, score }) => {
+        const result = item.metrics[metric.key];
+        lines.push(`名字：${item.name}`);
+        lines.push(
+          `   ${metric.label}：评分 ${Math.round(score)} / 10000` +
+          `；主技能：${getMainSkillSummary(result)}`
+        );
+      });
+      lines.push("");
+    }
+    lines.push("## 四项总分最低（SUM）");
+    if (lowest.lowestTotalMatches.length === 0) {
+      lines.push("暂无完整四项评分结果。");
+    } else {
+      lines.push(`最低总分：${Math.round(lowest.lowestTotal)} / 40000`);
+      lowest.lowestTotalMatches.forEach(({ item, totalScore }) => {
+        lines.push(`名字：${item.name}`);
+        lines.push(`   四项总分：${Math.round(totalScore)} / 40000`);
+        for (const metric of DISPLAY_METRICS) {
+          const result = item.metrics[metric.key];
+          if (!result) continue;
+          lines.push(
+            `   ${metric.label}：评分 ${Math.round(Number(result.score))} / 10000` +
+            `；主技能：${getMainSkillSummary(result)}`
+          );
+        }
+      });
+    }
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  function getNormalFilteredResults() {
+    const thresholds = readAllNormalThresholds();
+    const metricResults = DISPLAY_METRICS.map(metric => {
+      const parsed = thresholds.perMetric[metric.key];
+      const matches = completedNames
+        .map(item => ({
+          item,
+          score: Number(item.metrics[metric.key]?.score),
+        }))
+        .filter(result => Number.isFinite(result.score) &&
+          parsed.valid && result.score >= parsed.value)
+        .sort((a, b) => b.score - a.score ||
+          a.item.name.localeCompare(b.item.name));
+      return { metric, threshold: parsed.value, validThreshold: parsed.valid, matches };
+    });
+    const totalThreshold = thresholds.total;
+    const completeResults = completedNames
+      .map(item => ({ item, totalScore: getFullFourScore(item) }))
+      .filter(result => Number.isFinite(result.totalScore));
+    const totalMatches = completeResults
+      .filter(result => totalThreshold.valid &&
+        result.totalScore >= totalThreshold.value)
+      .sort((a, b) => b.totalScore - a.totalScore ||
+        a.item.name.localeCompare(b.item.name));
+    const qualifyingNames = new Set([
+      ...metricResults.flatMap(section => section.matches.map(r => r.item.name)),
+      ...totalMatches.map(r => r.item.name),
+    ]);
+    return {
+      validThreshold: thresholds.allValid,
+      metricResults,
+      totalThreshold: totalThreshold.value,
+      totalMatches,
+      qualifyingCount: qualifyingNames.size,
+      missingCount: completedNames.length - completeResults.length,
+    };
+  }
+
+  function formatDetailedNormalText() {
+    const filtered = getNormalFilteredResults();
+    if (!filtered.validThreshold) {
+      throw new Error("请输入有效的各项评分阈值及四项总分阈值。");
+    }
+    const lines = [
+      "# TSWN-Score 评分榜单（正常模式 · 详细）",
+      `站点：${location.origin}`,
+      `导出时间：${new Date().toLocaleString()}`,
+      "",
+    ];
+    for (const { metric, threshold, matches } of filtered.metricResults) {
+      lines.push(`## ${metric.label}（${metric.code}，评分 ≥ ${threshold}）`);
+      matches.forEach(({ item, score }, index) => {
+        const result = item.metrics[metric.key];
+        lines.push(`${index + 1}. 名字：${item.name}`);
+        lines.push(
+          `   ${metric.label}：评分 ${Math.round(score)} / 10000` +
+          `；主技能：${getMainSkillSummary(result)}`
+        );
+      });
+      lines.push("");
+    }
+    lines.push(`## 四项全能（SUM，总分 ≥ ${filtered.totalThreshold}）`);
+    filtered.totalMatches.forEach(({ item, totalScore }, index) => {
+      lines.push(`${index + 1}. 名字：${item.name}`);
+      lines.push(`   四项总分：${Math.round(totalScore)} / 40000`);
+      for (const metric of DISPLAY_METRICS) {
+        const result = item.metrics[metric.key];
+        if (!result) continue;
+        lines.push(
+          `   ${metric.label}：评分 ${Math.round(Number(result.score))} / 10000` +
+          `；主技能：${getMainSkillSummary(result)}`
+        );
+      }
+    });
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  function computeNameColumnWidth() {
+    let maxLen = 0;
+    for (const item of completedNames) {
+      maxLen = Math.max(maxLen, String(item.name).length);
+    }
+    return maxLen + 2;
+  }
+
+  function buildBoardLines(code, nameWidth) {
+    let entries = [];
+    if (code === "SUM") {
+      entries = completedNames
+        .map(item => ({ item, score: getFullFourScore(item) }))
+        .filter(r => Number.isFinite(r.score));
+    } else {
+      const metric = DISPLAY_METRICS.find(m => m.code.toUpperCase() === code);
+      if (!metric) return { code, lines: ["（未知榜）"] };
+      entries = completedNames
+        .map(item => ({ item, score: Number(item.metrics[metric.key]?.score) }))
+        .filter(r => Number.isFinite(r.score));
+    }
+    entries.sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name));
+    const lines = [code, `共${entries.length}个名字`];
+    entries.forEach(({ item, score }, index) => {
+      const numPart = `${index + 1}.`.padEnd(4);
+      const namePart = String(item.name).padEnd(nameWidth);
+      const scorePart = String(Math.round(score)).padStart(6);
+      lines.push(`${numPart}${namePart}${scorePart}`);
+    });
+    return { code, lines };
+  }
+
+  function buildConciseBoardText(code) {
+    const nameWidth = computeNameColumnWidth();
+    return buildBoardLines(code, nameWidth).lines.join("\n");
+  }
+
+  function formatConciseNormalText() {
+    const selected = getSelectedBoards();
+    const nameWidth = computeNameColumnWidth();
+    const sections = [];
+    for (const code of BOARD_ORDER) {
+      if (!selected.has(code)) continue;
+      sections.push(buildBoardLines(code, nameWidth).lines.join("\n"));
+    }
+    if (!sections.length) return "（未选择任何榜）";
+    return sections.join("\n\n");
+  }
+
+  function getSelectedResultsText() {
+    if (currentMode === "min") return formatLowestResultsText();
+    if (getNormalOutputFormat() === "concise") return formatConciseNormalText();
+    return formatDetailedNormalText();
+  }
+
+  function exportFiveBoards() {
+    const nameWidth = computeNameColumnWidth();
+    BOARD_ORDER.forEach((code, idx) => {
+      const text = buildBoardLines(code, nameWidth).lines.join("\n");
+      setTimeout(() => downloadText(`tswn-${code}.txt`, text), idx * 250);
+    });
+    setStatus("已触发 5 个榜单 TXT 下载（QP/QD/PP/PD/SUM）。");
+  }
+
+  function updateProgress(name, metricLabel, metricCompleted = 0) {
+    const percent = totalSimulations
+      ? completedSimulations * 100 / totalSimulations
+      : 0;
+    progressBars.forEach(pb => { pb.value = percent / 100; });
+    filterProgress.value = percent / 100;
+    minProgress.value = percent / 100;
+
+    const elapsed = performance.now() - runStartedAt;
+    const elapsedText = `已用 ${formatDuration(elapsed)}`;
+    filterElapsed.textContent = elapsedText;
+    minElapsed.textContent = elapsedText;
+
+    const current = name
+      ? ` | 当前：${name} · ${metricLabel} ${metricCompleted}/${RUNS_PER_METRIC}`
+      : "";
+    setStatus(
+      `${percent.toFixed(1)}% · ${completedSimulations.toLocaleString()}/` +
+      `${totalSimulations.toLocaleString()} 场 · ${elapsedText}${current}`
+    );
+  }
+
+  function createWorker() {
+    workerFailure = null;
+    workerJobCount = 0;
+    workerUrl = URL.createObjectURL(
+      new Blob([workerSource], { type: "text/javascript" })
+    );
+    worker = new Worker(workerUrl, { type: "module" });
+    let readyTimer;
+    let resolveReady;
+    let rejectReady;
+    const readyPromise = new Promise((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+    const failReadiness = error => {
+      if (!rejectReady) return;
+      clearTimeout(readyTimer);
+      const reject = rejectReady;
+      resolveReady = null;
+      rejectReady = null;
+      workerReadyReject = null;
+      reject(error);
+    };
+    workerReadyReject = error => failReadiness(error);
+    worker.onmessage = ({ data }) => {
+      if (data.type === "ready") {
+        if (!resolveReady) return;
+        clearTimeout(readyTimer);
+        const resolve = resolveReady;
+        resolveReady = null;
+        rejectReady = null;
+        workerReadyReject = null;
+        resolve();
+        return;
+      }
+      if (!currentJob || data.jobId !== currentJob.id) return;
+      if (data.type === "error") {
+        const job = currentJob;
+        currentJob = null;
+        job.reject(new Error(data.message));
+        return;
+      }
+      if (data.type !== "checkpoint") return;
+      const progress = data.progress;
+      const delta = progress.completed - currentJob.lastCompleted;
+      currentJob.lastCompleted = progress.completed;
+      completedSimulations += delta;
+      updateProgress(currentJob.name, currentJob.metric.label, progress.completed);
+      if (progress.done) {
+        const job = currentJob;
+        currentJob = null;
+        job.resolve({ ...progress, elapsedMs: performance.now() - job.startedAt });
+        workerJobCount += 1;
+        if (workerJobCount >= WORKER_MAX_JOBS) terminateWorker();
+      }
+    };
+    worker.onerror = event => {
+      const error = new Error(event.message || "评分 Worker 运行失败");
+      workerFailure = error;
+      failReadiness(error);
+      if (currentJob) {
+        const job = currentJob;
+        currentJob = null;
+        job.reject(error);
+      }
+      terminateWorker();
+      if (running && !stopRequested) {
+        setStatus(`评分 Worker 出错：${error.message}`);
+      }
+    };
+    worker.onmessageerror = () => {
+      const error = new Error("无法读取后台评分结果");
+      workerFailure = error;
+      failReadiness(error);
+      if (currentJob) {
+        const job = currentJob;
+        currentJob = null;
+        job.reject(error);
+      }
+      terminateWorker();
+      if (running && !stopRequested) {
+        setStatus(`评分 Worker 出错：${error.message}`);
+      }
+    };
+    readyTimer = setTimeout(
+      () => failReadiness(new Error("评分 Worker 初始化超时")),
+      10000
+    );
+    try {
+      worker.postMessage({ type: "ready-check", jobId: "worker-ready" });
+    } catch (error) {
+      failReadiness(error);
+    }
+    return readyPromise;
+  }
+
+  async function ensureWorker() {
+    if (worker && !workerFailure) return;
+    terminateWorker();
+    workerFailure = null;
+    await createWorker();
+  }
+
+  function terminateWorker() {
+    if (workerReadyReject) {
+      const fail = workerReadyReject;
+      workerReadyReject = null;
+      fail(new Error(CANCELLED));
+    }
+    if (worker) worker.terminate();
+    worker = null;
+    if (workerUrl) URL.revokeObjectURL(workerUrl);
+    workerUrl = null;
+    workerJobCount = 0;
+  }
+
+  async function runMetric(name, metric) {
+    if (stopRequested) throw new Error(CANCELLED);
+    await ensureWorker();
+    if (stopRequested) throw new Error(CANCELLED);
+    return new Promise((resolve, reject) => {
+      if (workerFailure) { reject(workerFailure); return; }
+      if (!worker) { reject(new Error("评分 Worker 尚未初始化")); return; }
+      const id = ++jobSequence;
+      currentJob = {
+        id, name, metric, resolve, reject, lastCompleted: 0,
+        startedAt: performance.now(),
+      };
+      const names = metric.duel ? `${name}\n${name}` : name;
+      try {
+        worker.postMessage({
+          jobId: id,
+          scoreInput: { input: names, enhanced: metric.enhanced },
+        });
+      } catch (error) {
+        currentJob = null;
+        reject(error);
+      }
+    });
+  }
+
+  function waitUntilResumed() {
+    return new Promise((resolve, reject) => {
+      const check = () => {
+        if (stopRequested) reject(new Error(CANCELLED));
+        else if (!paused) resolve();
+        else setTimeout(check, 100);
+      };
+      check();
+    });
+  }
+
+  function isStrongItem(item) {
+    const strong = readAllStrongThresholds();
+    for (const metric of DISPLAY_METRICS) {
+      const parsed = strong.perMetric[metric.key];
+      const score = Number(item.metrics[metric.key]?.score);
+      if (parsed.valid && Number.isFinite(score) && score >= parsed.value) return true;
+    }
+    if (strong.total.valid) {
+      const total = getFullFourScore(item);
+      if (Number.isFinite(total) && total >= strong.total.value) return true;
+    }
+    return false;
+  }
+
+  function strongLogEntry(item) {
+    const parts = [];
+    for (const metric of DISPLAY_METRICS) {
+      const score = Number(item.metrics[metric.key]?.score);
+      if (Number.isFinite(score)) {
+        parts.push(`${metric.code.toUpperCase()}=${Math.round(score)}`);
+      }
+    }
+    const total = getFullFourScore(item);
+    if (Number.isFinite(total)) parts.push(`SUM=${Math.round(total)}`);
+    return `${item.name} | ${parts.join(" ")}`;
+  }
+
+  function maybeAppendStrongLog(item) {
+    if (strongLogEntries.length >= STRONG_LOG_LIMIT) return;
+    if (!isStrongItem(item)) return;
+    strongLogEntries.push(strongLogEntry(item));
+    strongLogDirty = true;
+  }
+
+  function flushStrongLog() {
+    if (!strongLogDirty) return;
+    strongLogPre.textContent = strongLogEntries.join("\n");
+    strongLogDirty = false;
+    strongLogLastUpdate = performance.now();
+  }
+
+  function computeDistribution() {
+    const thresholds = readAllNormalThresholds();
+
+    const metricBins = DISPLAY_METRICS.map(metric => {
+      const threshold = thresholds.perMetric[metric.key]?.value;
+      const start = Number.isFinite(threshold) && threshold >= 0 ? threshold : 0;
+      const bins = [];
+      let cursor = start;
+      while (cursor < 10000) {
+        bins.push({ from: cursor, to: Math.min(cursor + 100, 10000), count: 0 });
+        cursor += 100;
+      }
+      return { metric, start, bins };
+    });
+
+    const sumThreshold = thresholds.total?.value;
+    const sumStart = Number.isFinite(sumThreshold) && sumThreshold >= 0 ? sumThreshold : 0;
+    const sumBins = [];
+    let sumCursor = sumStart;
+    while (sumCursor < 40000) {
+      sumBins.push({ from: sumCursor, to: Math.min(sumCursor + 500, 40000), count: 0 });
+      sumCursor += 500;
+    }
+
+    for (const item of completedNames) {
+      for (const entry of metricBins) {
+        const score = Number(item.metrics[entry.metric.key]?.score);
+        if (!Number.isFinite(score)) continue;
+        if (score < entry.start) continue;
+        const binIndex = Math.floor((score - entry.start) / 100);
+        if (binIndex >= 0 && binIndex < entry.bins.length) {
+          entry.bins[binIndex].count += 1;
+        }
+      }
+      const total = getFullFourScore(item);
+      if (Number.isFinite(total)) {
+        if (total < sumStart) continue;
+        const binIndex = Math.floor((total - sumStart) / 500);
+        if (binIndex >= 0 && binIndex < sumBins.length) {
+          sumBins[binIndex].count += 1;
+        }
+      }
+    }
+    return { metricBins, sumBins };
+  }
+
+  function formatDistributionText() {
+    const dist = computeDistribution();
+    const lines = [];
+    for (const entry of dist.metricBins) {
+      lines.push(`${entry.metric.label}（${entry.metric.code.toUpperCase()}）· 从 ${entry.start} 起`);
+      const active = entry.bins.filter(b => b.count > 0);
+      if (!active.length) {
+        lines.push("  （暂无数据）");
+      } else {
+        for (const b of active) {
+          lines.push(`  ${b.from}-${b.to - 1}: ${b.count}`);
+        }
+      }
+      lines.push("");
+    }
+    const sumStart = dist.sumBins[0]?.from ?? 0;
+    lines.push(`四项总分（SUM）· 从 ${sumStart} 起`);
+    const activeSum = dist.sumBins.filter(b => b.count > 0);
+    if (!activeSum.length) {
+      lines.push("  （暂无数据）");
+    } else {
+      for (const b of activeSum) {
+        lines.push(`  ${b.from}-${b.to - 1}: ${b.count}`);
+      }
+    }
+    return lines.join("\n");
+  }
+
+  function computeTop1() {
+    const metricTops = DISPLAY_METRICS.map(metric => {
+      let max = null;
+      let names = [];
+      for (const item of completedNames) {
+        const score = Number(item.metrics[metric.key]?.score);
+        if (!Number.isFinite(score)) continue;
+        if (max === null || score > max) {
+          max = score;
+          names = [item.name];
+        } else if (score === max) {
+          names.push(item.name);
+        }
+      }
+      return { metric, max, names };
+    });
+
+    let sumMax = null;
+    let sumNames = [];
+    for (const item of completedNames) {
+      const total = getFullFourScore(item);
+      if (!Number.isFinite(total)) continue;
+      if (sumMax === null || total > sumMax) {
+        sumMax = total;
+        sumNames = [item.name];
+      } else if (total === sumMax) {
+        sumNames.push(item.name);
+      }
+    }
+    return { metricTops, sumMax, sumNames };
+  }
+
+  function renderTop1() {
+    top1Grid.replaceChildren();
+    const top = computeTop1();
+    for (const { metric, max, names } of top.metricTops) {
+      const item = document.createElement("div");
+      item.className = "top1-item";
+      appendText(item, "span", `${metric.label}（${metric.code.toUpperCase()}）`);
+      appendText(item, "strong", max === null ? "暂无" : `${Math.round(max)}`);
+      if (names.length) appendText(item, "span", names.join("、"), "name");
+      top1Grid.append(item);
+    }
+    const sumItem = document.createElement("div");
+    sumItem.className = "top1-item";
+    appendText(sumItem, "span", "四项总分（SUM）");
+    appendText(sumItem, "strong", top.sumMax === null ? "暂无" : `${Math.round(top.sumMax)}`);
+    if (top.sumNames.length) appendText(sumItem, "span", top.sumNames.join("、"), "name");
+    top1Grid.append(sumItem);
+  }
+
+  function appendText(parent, tag, text, className) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    element.textContent = text;
+    parent.append(element);
+    return element;
+  }
+
+  function buildResultDetails(title, lines, key) {
+    const details = document.createElement("details");
+    details.className = "result-details";
+    if (key) {
+      details.dataset.key = key;
+      if (openDetailKeys.has(key)) details.open = true;
+      details.addEventListener("toggle", () => {
+        if (details.open) openDetailKeys.add(key);
+        else openDetailKeys.delete(key);
+      });
+    }
+    const summary = document.createElement("summary");
+    summary.textContent = title;
+    details.append(summary);
+    const pre = document.createElement("pre");
+    pre.className = "result-list";
+    pre.textContent = lines.join("\n");
+    details.append(pre);
+    return details;
+  }
+
+  function renderNormalResults() {
+    filterResultsEl.replaceChildren();
+    const filtered = getNormalFilteredResults();
+    if (!filtered.validThreshold) {
+      const p = document.createElement("p");
+      p.textContent = "请为四项评分和总分输入有效阈值。";
+      filterResultsEl.append(p);
+      return;
+    }
+    for (const { metric, threshold, matches } of filtered.metricResults) {
+      const lines = [];
+      matches.forEach(({ item, score }, index) => {
+        lines.push(
+          `${index + 1}. ${item.name} | 评分 ${Math.round(score)} | 第一技能：${getFirstSkillName(item.metrics[metric.key])}`
+        );
+      });
+      if (!matches.length) lines.push("（无）");
+      filterResultsEl.append(
+        buildResultDetails(
+          `${metric.label}（${metric.code.toUpperCase()}，评分 ≥ ${threshold}） · ${matches.length} 个`,
+          lines,
+          `normal-${metric.code}`
+        )
+      );
+    }
+    const sumLines = [];
+    filtered.totalMatches.forEach(({ item, totalScore }, index) => {
+      sumLines.push(`${index + 1}. ${item.name} | 四项总分 ${Math.round(totalScore)}`);
+    });
+    if (!sumLines.length) sumLines.push("（无）");
+    filterResultsEl.append(
+      buildResultDetails(
+        `四项总分（SUM，总分 ≥ ${filtered.totalThreshold}） · ${filtered.totalMatches.length} 个`,
+        sumLines,
+        "normal-sum"
+      )
+    );
+  }
+
+  function renderMinResults() {
+    minResultsEl.replaceChildren();
+    const lowest = getLowestScoreResults();
+    for (const { metric, lowestScore, matches } of lowest.metricResults) {
+      const lines = [];
+      if (!matches.length) {
+        lines.push("（暂无评分结果）");
+      } else {
+        lines.push(`最低分：${Math.round(lowestScore)}`);
+        matches.forEach(({ item }) => {
+          lines.push(
+            `${item.name} | 第一技能：${getFirstSkillName(item.metrics[metric.key])}`
+          );
+        });
+      }
+      minResultsEl.append(
+        buildResultDetails(
+          `${metric.label}（${metric.code.toUpperCase()}）最低分`,
+          lines,
+          `min-${metric.code}`
+        )
+      );
+    }
+    const sumLines = [];
+    if (!lowest.lowestTotalMatches.length) {
+      sumLines.push("（暂无完整四项评分结果）");
+    } else {
+      sumLines.push(`最低总分：${Math.round(lowest.lowestTotal)}`);
+      lowest.lowestTotalMatches.forEach(({ item }) => {
+        sumLines.push(`${item.name}`);
+      });
+    }
+    minResultsEl.append(buildResultDetails("四项总分（SUM）最低分", sumLines, "min-sum"));
+  }
+
+  function renderFilterResults() {
+    if (currentMode === "normal") {
+      renderNormalResults();
+      top1Panel.hidden = false;
+    } else {
+      renderMinResults();
+      top1Panel.hidden = true;
+    }
+  }
+
+  function renderAll() {
+    renderFilterResults();
+    renderTop1();
+    distributionEl.textContent = formatDistributionText();
+    flushStrongLog();
+  }
+
+  function inspectButton(button, label) {
+    if (!button || !button.isConnected) {
+      return { ok: false, detail: `${label}：按钮不存在或已脱离页面` };
+    }
+    const rect = button.getBoundingClientRect();
+    const css = getComputedStyle(button);
+    const inViewport = rect.width > 0 && rect.height > 0 &&
+      rect.bottom > 0 && rect.right > 0 &&
+      rect.top < innerHeight && rect.left < innerWidth;
+    const visible = css.display !== "none" && css.visibility !== "hidden" &&
+      Number(css.opacity) > 0 && inViewport;
+    const ok = visible && !button.disabled;
+    return {
+      ok,
+      detail: `${label}：${ok ? "通过" : "异常"}（显示=${visible}，禁用=${button.disabled}）`,
+    };
+  }
+
+  function testScoringWorker() {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(
+        new Blob([workerSource], { type: "text/javascript" })
+      );
+      let testWorker;
+      let timeout;
+      let settled = false;
+      const cleanup = () => {
+        if (timeout) clearTimeout(timeout);
+        if (testWorker) testWorker.terminate();
+        URL.revokeObjectURL(url);
+      };
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        callback(value);
+      };
+      try {
+        testWorker = new Worker(url, { type: "module" });
+        testWorker.onmessage = ({ data }) => {
+          if (data.jobId !== "self-check") return;
+          if (data.type === "self-check-result") finish(resolve, data);
+          else if (data.type === "error") finish(reject, new Error(data.message));
+        };
+        testWorker.onerror = event => {
+          finish(reject, new Error(event.message || "Worker 模块加载失败"));
+        };
+        testWorker.onmessageerror = () => {
+          finish(reject, new Error("无法读取 Worker 自检结果"));
+        };
+        timeout = setTimeout(
+          () => finish(reject, new Error("自检超时（30 秒）")),
+          30000
+        );
+        testWorker.postMessage({ type: "self-check", jobId: "self-check" });
+      } catch (error) {
+        finish(reject, error);
+      }
+    });
+  }
+
+  async function runSelfCheck() {
+    if (running) {
+      setStatus("请先停止评分任务，再运行自检。");
+      return;
+    }
+    selfCheckButton.disabled = true;
+    selfCheckLogEl.hidden = false;
+    selfCheckLogEl.textContent = "正在自检…";
+    const checks = [
+      inspectButton(startButton, "开始按钮"),
+      inspectButton(pasteInputButton, "一键粘贴按钮"),
+      inspectButton(selfCheckButton, "自检按钮"),
+    ];
+    try {
+      const result = await testScoringWorker();
+      checks.push({
+        ok: true,
+        detail: `Worker + WASM 评分会话：通过（已完成 ${result.completed} 场试算）`,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      checks.push({ ok: false, detail: `Worker + WASM 评分会话：失败（${message}）` });
+    } finally {
+      selfCheckButton.disabled = false;
+    }
+    const passed = checks.filter(check => check.ok).length;
+    selfCheckLogEl.textContent = checks
+      .map(c => `${c.ok ? "✓" : "✗"} ${c.detail}`)
+      .join("\n");
+    setStatus(`自检完成：${passed}/${checks.length} 项通过。详情见下方自检日志。`);
+  }
+
+  function generateRangeNames() {
+    const startRaw = genStartInput.value.trim();
+    const endRaw = genEndInput.value.trim();
+    const teamRaw = genTeamInput.value.trim();
+    const padRaw = genPadInput.value.trim();
+    if (startRaw === "" || endRaw === "") throw new Error("请输入起始号和结束号。");
+    const start = Number(startRaw);
+    const end = Number(endRaw);
+    const pad = padRaw === "" ? 0 : Number(padRaw);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) {
+      throw new Error("起始号和结束号必须是安全整数。");
+    }
+    if (!Number.isSafeInteger(pad) || pad < 0 || pad > 10) {
+      throw new Error("填充位数必须是 0-10 的整数。");
+    }
+    if (start > end) throw new Error("起始号不能大于结束号。");
+    const count = end - start + 1;
+    if (count > RANGE_LIMIT) {
+      throw new Error(`范围过大（最多 ${RANGE_LIMIT} 个），请缩小范围。`);
+    }
+    const team = teamRaw;
+    const lines = [];
+    for (let i = start; i <= end; i += 1) {
+      let numText = String(i);
+      if (pad > 0) numText = numText.padStart(pad, "0");
+      lines.push(team ? `${numText}@${team}` : numText);
+    }
+    input.value = lines.join("\n");
+    setStatus(`已生成 ${count} 个号码（${start} 到 ${end}${team ? `，战队名 ${team}` : ""}）。`);
+    return count;
+  }
+
+  function extractTokens() {
+    const text = extractInput.value;
+    const tokens = [];
+    const regex = /@([^\s]+)/g;
+    let match;
+    while ((match = regex.exec(text)) !== null) {
+      const idx = match.index;
+      let beforeStart = idx;
+      while (beforeStart > 0 && !/\s/.test(text[beforeStart - 1])) beforeStart -= 1;
+      const before = text.slice(beforeStart, idx);
+      const after = match[1];
+      if (before) tokens.push(before);
+      if (after) tokens.push(after);
+    }
+    return tokens;
+  }
+
+  function performExtract() {
+    const tokens = extractTokens();
+    const prefix = extractPrefix.value;
+    const lines = tokens.map(token => prefix ? `${prefix} ${token}` : token);
+    extractOutput.value = lines.join("\n");
+    setStatus(`已提取 ${tokens.length} 项。`);
+  }
+
+  function clearResults() {
+    completedNames = [];
+    strongLogEntries = [];
+    strongLogPre.textContent = "";
+    strongLogDirty = false;
+    completedSimulations = 0;
+    totalSimulations = 0;
+    renderAll();
+    progressBars.forEach(pb => { pb.value = 0; });
+    filterProgress.value = 0;
+    minProgress.value = 0;
+    exportButton.disabled = true;
+    clearOutputButton.disabled = true;
+    setStatus("评分结果已清除。");
+  }
+
+  function bindCloseButton() {
+    let dragState = null;
+    const startDrag = (event, isTouch) => {
+      const point = isTouch ? event.touches[0] : event;
+      if (!point) return;
+      const rect = openBtn.getBoundingClientRect();
+      dragState = {
+        startX: point.clientX, startY: point.clientY,
+        left: rect.left, top: rect.top,
+        moved: false, isTouch,
+      };
+    };
+    const moveDrag = (event, isTouch) => {
+      if (!dragState || dragState.isTouch !== isTouch) return;
+      const point = isTouch ? event.touches[0] : event;
+      if (!point) return;
+      const dx = point.clientX - dragState.startX;
+      const dy = point.clientY - dragState.startY;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragState.moved = true;
+      if (dragState.moved) {
+        openBtn.style.setProperty("left", `${dragState.left + dx}px`, "important");
+        openBtn.style.setProperty("top", `${dragState.top + dy}px`, "important");
+        openBtn.style.setProperty("right", "auto", "important");
+        if (isTouch) event.preventDefault();
+      }
+    };
+    const endDrag = (event, isTouch) => {
+      if (!dragState || dragState.isTouch !== isTouch) return;
+      const wasMoved = dragState.moved;
+      dragState = null;
+      if (!wasMoved) {
+        panel.style.setProperty("display", "block", "important");
+        openBtn.style.setProperty("display", "none", "important");
+      }
+    };
+    openBtn.addEventListener("mousedown", e => startDrag(e, false));
+    openBtn.addEventListener("touchstart", e => startDrag(e, true), { passive: false });
+    document.addEventListener("mousemove", e => moveDrag(e, false));
+    document.addEventListener("touchmove", e => moveDrag(e, true), { passive: false });
+    document.addEventListener("mouseup", e => endDrag(e, false));
+    document.addEventListener("touchend", e => endDrag(e, true));
+
+    closeBtn.addEventListener("click", () => {
+      panel.style.setProperty("display", "none", "important");
+      openBtn.style.setProperty("display", "block", "important");
+    });
+  }
+
+  async function startRun() {
+    if (running) return;
+    const names = input.value
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean);
+    if (!names.length) {
+      setStatus("请先输入至少一个名字/号码。");
+      return;
+    }
+    const selectedMetrics = getSelectedMetrics();
+    if (!selectedMetrics.length) {
+      setStatus("请至少勾选一项评分项目。");
+      return;
+    }
+    running = true;
+    paused = false;
+    stopRequested = false;
+    completedSimulations = 0;
+    totalSimulations = names.length * selectedMetrics.length * RUNS_PER_METRIC;
+    runStartedAt = performance.now();
+    completedNames = [];
+    strongLogEntries = [];
+    strongLogPre.textContent = "";
+    strongLogDirty = false;
+    strongLogLastUpdate = 0;
+
+    setStatus("评分开始…");
+    input.readOnly = true;
+    startButton.disabled = true;
+    pasteInputButton.disabled = true;
+    copyInputButton.disabled = true;
+    clearInputButton.disabled = true;
+    importFileButton.disabled = true;
+    selectAllCheckbox.disabled = true;
+    metricCheckboxes.forEach(cb => { cb.disabled = true; });
+    pauseButton.disabled = false;
+    stopButton.disabled = false;
+    exportButton.disabled = true;
+    clearOutputButton.disabled = true;
+    generateAndRunButton.disabled = true;
+
+    try {
+      for (const name of names) {
+        if (stopRequested) break;
+        const item = { name, metrics: {}, startedAt: performance.now() };
+        for (const metric of selectedMetrics) {
+          await waitUntilResumed();
+          const result = await runMetric(name, metric);
+          item.metrics[metric.key] = result;
+          await yieldToMainThread(20);
+        }
+        item.elapsedMs = performance.now() - item.startedAt;
+        completedNames.push(item);
+        maybeAppendStrongLog(item);
+        if (performance.now() - strongLogLastUpdate > STRONG_LOG_THROTTLE_MS) {
+          flushStrongLog();
+        }
+        updateProgress();
+        renderAll();
+        await yieldToMainThread(20);
+      }
+      flushStrongLog();
+      if (stopRequested) {
+        setStatus(
+          `已停止 · 已完成 ${completedNames.length}/${names.length} 个名字 · ` +
+          `已用 ${formatDuration(performance.now() - runStartedAt)}`
+        );
+      } else {
+        progressBars.forEach(pb => { pb.value = 1; });
+        filterProgress.value = 1;
+        minProgress.value = 1;
+        setStatus(
+          `全部完成 · ${completedNames.length} 个名字 · ` +
+          `共 ${totalSimulations.toLocaleString()} 场 · ` +
+          `总用时 ${formatDuration(performance.now() - runStartedAt)}`
+        );
+      }
+    } catch (error) {
+      if (error.message === CANCELLED || stopRequested) {
+        setStatus(
+          `已停止 · 已完成 ${completedNames.length}/${names.length} 个名字 · ` +
+          `已用 ${formatDuration(performance.now() - runStartedAt)}`
+        );
+      } else {
+        setStatus(`评分失败：${error.message}`);
+      }
+    } finally {
+      terminateWorker();
+      if (currentJob) {
+        const job = currentJob;
+        currentJob = null;
+        job.reject(new Error(CANCELLED));
+      }
+      running = false;
+      paused = false;
+      input.readOnly = false;
+      startButton.disabled = false;
+      importFileButton.disabled = false;
+      pasteInputButton.disabled = false;
+      copyInputButton.disabled = false;
+      clearInputButton.disabled = false;
+      selectAllCheckbox.disabled = false;
+      metricCheckboxes.forEach(cb => { cb.disabled = false; });
+      pauseButton.disabled = true;
+      stopButton.disabled = true;
+      pauseButton.textContent = "暂停";
+      exportButton.disabled = completedNames.length === 0;
+      clearOutputButton.disabled = completedNames.length === 0;
+      generateAndRunButton.disabled = false;
+      renderAll();
+    }
+  }
+
+  // ===== 事件绑定 =====
+
+  window.addEventListener("resize", updatePanelWidth);
+  window.addEventListener("orientationchange", updatePanelWidth);
+
+  tabButtons.forEach(btn => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  modeButtons.forEach(btn => {
+    btn.addEventListener("click", () => switchMode(btn.dataset.mode));
+  });
+
+  normalOutputRadios.forEach(radio => {
+    radio.addEventListener("change", () => {
+      if (radio.checked) renderFilterResults();
+    });
+  });
+
+  const triggerThresholdReRender = () => {
+    if (currentMode === "normal") renderAll();
+  };
+  thresholdInputs.forEach(el => el.addEventListener("input", triggerThresholdReRender));
+  totalThresholdInput.addEventListener("input", triggerThresholdReRender);
+  strongThresholdInputs.forEach(el => el.addEventListener("input", triggerThresholdReRender));
+  strongTotalThresholdInput.addEventListener("input", triggerThresholdReRender);
+
+  selectAllCheckbox.addEventListener("change", () => {
+    metricCheckboxes.forEach(cb => { cb.checked = selectAllCheckbox.checked; });
+    updateSelectAllCheckbox();
+  });
+  metricCheckboxes.forEach(cb => {
+    cb.addEventListener("change", updateSelectAllCheckbox);
+  });
+
+  importFileButton.addEventListener("click", () => inputFile.click());
+  inputFile.addEventListener("change", async () => {
+    const file = inputFile.files?.[0];
+    if (!file) return;
+    try {
+      input.value = await file.text();
+      setStatus(`已导入 ${file.name}，内容可继续编辑。`);
+    } catch (error) {
+      setStatus(`TXT 导入失败：${error.message}`);
+    } finally {
+      inputFile.value = "";
+    }
+  });
+
+  pasteInputButton.addEventListener("click", async () => {
+    if (!navigator.clipboard?.readText) {
+      setStatus("浏览器不支持读取剪贴板；请检查权限或使用系统粘贴。");
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) {
+        setStatus("剪贴板中没有文本内容。");
+        return;
+      }
+      const hasFocus = shadowRoot.activeElement === input;
+      const start = hasFocus
+        ? (input.selectionStart ?? input.value.length)
+        : input.value.length;
+      const end = hasFocus ? (input.selectionEnd ?? start) : start;
+      input.value = input.value.slice(0, start) + text + input.value.slice(end);
+      if (hasFocus) {
+        input.setSelectionRange(start + text.length, start + text.length);
+      }
+      setStatus("已粘贴剪贴板文本。");
+    } catch (error) {
+      setStatus(`粘贴失败：${error.message}。请检查浏览器剪贴板权限，或使用系统粘贴。`);
+    }
+  });
+
+  copyInputButton.addEventListener("click", async () => {
+    if (!navigator.clipboard?.writeText) {
+      setStatus("浏览器不支持写入剪贴板。");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(input.value);
+      setStatus("输入内容已复制到剪贴板。");
+    } catch (error) {
+      setStatus(`复制失败：${error.message}`);
+    }
+  });
+
+  clearInputButton.addEventListener("click", () => {
+    input.value = "";
+    setStatus("输入内容已清空。");
+  });
+
+  clearOutputButton.addEventListener("click", clearResults);
+  filterClearBtn.addEventListener("click", clearResults);
+
+  filterCopyBtn.addEventListener("click", async () => {
+    if (!navigator.clipboard?.writeText) {
+      setStatus("浏览器不支持写入剪贴板。");
+      return;
+    }
+    try {
+      const text = getSelectedResultsText();
+      await navigator.clipboard.writeText(text);
+      setStatus("筛选结果已复制到剪贴板。");
+    } catch (error) {
+      setStatus(`复制失败：${error.message}`);
+    }
+  });
+
+  filterDownloadBtn.addEventListener("click", () => {
+    try {
+      downloadText("tswn-filter.txt", getSelectedResultsText());
+      setStatus("筛选结果 TXT 已下载。");
+    } catch (error) {
+      setStatus(`下载失败：${error.message}`);
+    }
+  });
+
+  selfCheckButton.addEventListener("click", runSelfCheck);
+  startButton.addEventListener("click", startRun);
+
+  pauseButton.addEventListener("click", () => {
+    if (!running) return;
+    paused = !paused;
+    pauseButton.textContent = paused ? "继续" : "暂停";
+    if (paused) setStatus("已请求暂停；当前 10,000 场计算结束后暂停。");
+    else setStatus("已继续。");
+  });
+
+  stopButton.addEventListener("click", () => {
+    if (!running) return;
+    stopRequested = true;
+    paused = false;
+    terminateWorker();
+    if (currentJob) {
+      const job = currentJob;
+      currentJob = null;
+      job.reject(new Error(CANCELLED));
+    }
+  });
+
+  exportButton.addEventListener("click", () => {
+    try {
+      downloadText("tswn-score.txt", getSelectedResultsText());
+      setStatus("TXT 已导出。");
+    } catch (error) {
+      setStatus(`TXT 导出失败：${error.message}`);
+    }
+  });
+
+  exportBoardsButton.addEventListener("click", exportFiveBoards);
+
+  generateAndRunButton.addEventListener("click", async () => {
+    if (running) {
+      setStatus("请先停止当前批量任务。");
+      return;
+    }
+    try {
+      generateRangeNames();
+      switchMode("min");
+      switchTab("filter");
+      await startRun();
+    } catch (error) {
+      setStatus(`生成并开始失败：${error.message}`);
+    }
+  });
+
+  extractBtn.addEventListener("click", performExtract);
+
+  extractPasteBtn.addEventListener("click", async () => {
+    if (!navigator.clipboard?.readText) {
+      setStatus("浏览器不支持读取剪贴板；请检查权限或使用系统粘贴。");
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) {
+        setStatus("剪贴板中没有文本内容。");
+        return;
+      }
+      extractInput.value = text;
+      setStatus("已将剪贴板内容粘贴到除杂输入。");
+    } catch (error) {
+      setStatus(`粘贴失败：${error.message}`);
+    }
+  });
+
+  extractCopyTopBtn.addEventListener("click", async () => {
+    if (!navigator.clipboard?.writeText) {
+      setStatus("浏览器不支持写入剪贴板。");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(extractOutput.value);
+      setStatus("提取结果已复制到剪贴板。");
+    } catch (error) {
+      setStatus(`复制失败：${error.message}`);
+    }
+  });
+
+  extractDownloadBtn.addEventListener("click", () => {
+    try {
+      downloadText("tswn-extract.txt", extractOutput.value);
+      setStatus("提取结果 TXT 已下载。");
+    } catch (error) {
+      setStatus(`下载失败：${error.message}`);
+    }
+  });
+
+  extractClearOutBtn.addEventListener("click", () => {
+    extractOutput.value = "";
+    setStatus("提取输出已清除。");
+  });
+
+  extractClearAllBtn.addEventListener("click", () => {
+    extractInput.value = "";
+    extractPrefix.value = "";
+    extractOutput.value = "";
+    setStatus("除杂提取已清空。");
+  });
+
+  extractCopy.addEventListener("click", async () => {
+    if (!navigator.clipboard?.writeText) {
+      setStatus("浏览器不支持写入剪贴板。");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(extractOutput.value);
+      setStatus("提取结果已复制到剪贴板。");
+    } catch (error) {
+      setStatus(`复制失败：${error.message}`);
+    }
+  });
+
+  strongCopyBtn.addEventListener("click", async () => {
+    if (!navigator.clipboard?.writeText) {
+      setStatus("浏览器不支持写入剪贴板。");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(strongLogEntries.join("\n"));
+      setStatus("播豹日志已复制到剪贴板。");
+    } catch (error) {
+      setStatus(`复制失败：${error.message}`);
+    }
+  });
+
+  strongDownloadBtn.addEventListener("click", () => {
+    try {
+      downloadText("tswn-strong-log.txt", strongLogEntries.join("\n"));
+      setStatus("播豹日志 TXT 已下载。");
+    } catch (error) {
+      setStatus(`下载失败：${error.message}`);
+    }
+  });
+
+  strongClearBtn.addEventListener("click", () => {
+    strongLogEntries = [];
+    strongLogPre.textContent = "";
+    strongLogDirty = false;
+    setStatus("播豹日志已清空。");
+  });
+
+  bindCloseButton();
+  updatePanelWidth();
+  renderAll();
+})();
