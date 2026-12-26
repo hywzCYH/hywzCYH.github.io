@@ -28,7 +28,7 @@ constexpr int kModelSize = 1124;
 constexpr long long kBlockSize = 20000;
 constexpr int kThreadCount = 4;
 constexpr double kE8Threshold = 652.0;
-constexpr std::array<int, 4> kScoreThresholds{5500, 5800, 7800, 3700};
+constexpr std::array<int, 4> kScoreThresholds{5400, 6200, 8000, 4000};
 constexpr std::array<std::string_view, 4> kModelFiles{
     "NrD/qp0", "NrD/qd0", "NrD/pp0", "NrD/cqd0"};
 constexpr std::string_view kPrefix = "39267";
