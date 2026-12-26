@@ -1,399 +1,400 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pair 评分过程可视化 — openbox</title>
-<style>
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; padding: 16px;
-    font-family: system-ui, -apple-system, sans-serif;
-    background: #0f172a; color: #e2e8f0; line-height: 1.5; font-size: 14px;
-  }
-  .wrap { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
-  h1 { margin: 0; font-size: 18px; color: #93c5fd; }
-  .panel { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 12px; }
-  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  label { font-size: 13px; color: #cbd5e1; }
-  input[type="text"], input[type="number"], select {
-    background: #0f172a; color: #e2e8f0;
-    border: 1px solid #475569; border-radius: 5px;
-    padding: 6px 8px; font: inherit; min-height: 34px;
-  }
-  input[type="text"] { flex: 1 1 260px; }
-  button {
-    border: 0; border-radius: 5px; padding: 7px 14px;
-    background: #2563eb; color: #fff; font: inherit; cursor: pointer;
-  }
-  button.secondary { background: #475569; }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  .status { font-size: 13px; color: #94a3b8; min-height: 1.4em; }
-  .step-section { border: 1px solid #334155; border-radius: 6px; margin-bottom: 10px; overflow: hidden; }
-  .step-header {
-    display: flex; align-items: center; gap: 8px;
-    padding: 8px 12px; background: #1e293b; font-weight: 600;
-    cursor: pointer; user-select: none;
-  }
-  .step-header .badge {
-    background: #334155; color: #cbd5e1; border-radius: 4px;
-    padding: 1px 6px; font-size: 11px;
-  }
-  .step-body { padding: 10px 12px; background: #0f172a; display: none; }
-  .step-section.open .step-body { display: block; }
-  .step-body table { width: 100%; border-collapse: collapse; font: 12px/1.5 ui-monospace, monospace; }
-  .step-body th, .step-body td { padding: 4px 8px; border-bottom: 1px solid #1e293b; text-align: left; }
-  .step-body th { color: #93c5fd; font-weight: 600; }
-  .num { text-align: right; font-variant-numeric: tabular-nums; }
-  .highlight { background: #1e3a5f; }
-  .muted { color: #64748b; }
-  .final-score { font-size: 16px; color: #fbbf24; font-weight: 700; }
-  .formula { font: 12px/1.6 ui-monospace, monospace; color: #94a3b8; background: #1e293b; padding: 8px; border-radius: 5px; margin-top: 6px; }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Pair 评分过程 — Openbox</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 16px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #111827; color: #e5e7eb; line-height: 1.5; font-size: 14px;
+    }
+    .wrap { max-width: 1100px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    h1 { margin: 0; font-size: 18px; color: #93c5fd; }
+    .muted { color: #6b7280; font-weight: 400; font-size: 12px; }
+    .panel {
+      background: #1f2937; border: 1px solid #374151; border-radius: 8px; padding: 12px;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+    .row:last-child { margin-bottom: 0; }
+    label { font-size: 13px; color: #d1d5db; }
+    textarea, input[type="number"], select {
+      background: #111827; color: #e5e7eb;
+      border: 1px solid #4b5563; border-radius: 5px;
+      padding: 6px 8px; font: inherit; width: 100%;
+    }
+    textarea { min-height: 70px; resize: vertical; font: 12px/1.5 ui-monospace, monospace; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    @media (max-width: 700px) { .grid2 { grid-template-columns: 1fr; } }
+    button {
+      border: 0; border-radius: 5px; padding: 7px 14px;
+      background: #2563eb; color: #fff; font: inherit; cursor: pointer;
+    }
+    button.secondary { background: #4b5563; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .status { font-size: 13px; color: #9ca3af; min-height: 1.4em; }
+    .step {
+      border: 1px solid #374151; border-radius: 6px; margin-bottom: 10px; overflow: hidden;
+    }
+    .step-header {
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 12px; background: #1f2937; font-weight: 600; cursor: pointer;
+      user-select: none;
+    }
+    .step-header .badge {
+      background: #374151; color: #d1d5db; border-radius: 4px;
+      padding: 1px 6px; font-size: 11px;
+    }
+    .step-header .arrow { margin-left: auto; color: #6b7280; font-size: 12px; }
+    .step-body { padding: 10px 12px; background: #111827; display: none; }
+    .step.open .step-body { display: block; }
+    .step.open .arrow { transform: rotate(90deg); }
+    .mono { font: 12px/1.6 ui-monospace, monospace; }
+    .highlight { background: #1e3a5f; }
+    .final-score { font-size: 18px; color: #fbbf24; font-weight: 700; }
+    .formula {
+      font: 12px/1.7 ui-monospace, monospace; color: #9ca3af;
+      background: #1f2937; padding: 8px; border-radius: 5px; margin-top: 6px;
+      white-space: pre-wrap;
+    }
+    table { width: 100%; border-collapse: collapse; font: 12px/1.5 ui-monospace, monospace; }
+    th, td { padding: 4px 8px; border-bottom: 1px solid #1f2937; text-align: left; }
+    th { color: #93c5fd; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    pre.raw {
+      margin: 0; padding: 8px; background: #111827; border-radius: 5px;
+      font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-x: auto;
+    }
+  </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>⚔️ Pair 评分过程可视化 <span class="muted" style="font-size:12px;font-weight:400;">— 基于 openbox DataExtra 靶子</span></h1>
+  <h1>⚔️ Pair 评分过程可视化 <span class="muted">— 基于 openbox 的 openbox_pair</span></h1>
 
   <div class="panel">
-    <div class="row" style="margin-bottom:8px;">
-      <label>待测号（可多个，空格/换行分隔）</label>
-      <input id="playersInput" type="text" value="😆🤨😁😋😔🫢🤩@新纪元" placeholder="输入待测号，空格分隔">
+    <div class="grid2">
+      <div>
+        <label>对手靶子（targets，默认 cqp054.txt）</label>
+        <div class="row">
+          <select id="targetsFileSelect">
+            <option value="cqp054.txt">cqp054.txt</option>
+            <option value="__custom__">自定义文件…</option>
+          </select>
+          <input id="targetsCustomPath" type="text" placeholder="./DataExtra/xxx.txt" style="display:none;">
+        </div>
+        <textarea id="targetsText" placeholder="加载中…"></textarea>
+      </div>
+      <div>
+        <label>队友靶子（teammates，默认 cp056.txt）</label>
+        <div class="row">
+          <select id="teammatesFileSelect">
+            <option value="cp056.txt">cp056.txt (CP)</option>
+            <option value="fz056.txt">fz056.txt (FZ)</option>
+            <option value="wc056.txt">wc056.txt (WC)</option>
+            <option value="rh056.txt">rh056.txt (RH)</option>
+            <option value="pj056.txt">pj056.txt (PJ)</option>
+            <option value="__custom__">自定义文件…</option>
+          </select>
+          <input id="teammatesCustomPath" type="text" placeholder="./DataExtra/xxx.txt" style="display:none;">
+        </div>
+        <textarea id="teammatesText" placeholder="加载中…"></textarea>
+      </div>
     </div>
-    <div class="row" style="margin-bottom:8px;">
-      <label>队友靶子</label>
-      <select id="mateFileSelect">
-        <option value="cp056.txt">cp056.txt (CP)</option>
-        <option value="fz056.txt">fz056.txt (FZ)</option>
-        <option value="wc056.txt">wc056.txt (WC)</option>
-        <option value="rh056.txt">rh056.txt (RH)</option>
-        <option value="pj056.txt">pj056.txt (PJ)</option>
-        <option value="__custom__">自定义文件…</option>
-      </select>
-      <input id="mateCustomPath" type="text" placeholder="./DataExtra/xxx.txt" style="display:none; flex:1 1 200px;">
-      <label>对手靶子（cqp）</label>
-      <select id="oppFileSelect">
-        <option value="cqp054.txt">cqp054.txt</option>
-        <option value="__custom__">自定义文件…</option>
-      </select>
-      <input id="oppCustomPath" type="text" placeholder="./DataExtra/xxx.txt" style="display:none; flex:1 1 200px;">
-    </div>
+
     <div class="row">
-      <label>TopN</label>
-      <input id="topNInput" type="number" value="4" min="1" step="1" style="width:70px;">
-      <button id="runBtn">开始计算</button>
-      <button id="expandAllBtn" class="secondary">展开全部步骤</button>
+      <label>选手列表（每行一个）</label>
+      <textarea id="playersText" placeholder="😆🤨😁😋😔🫢🤩@新纪元" style="min-height:44px;"></textarea>
     </div>
-    <p id="status" class="status">就绪。点击“开始计算”后，每一步都会展开显示。</p>
+
+    <div class="row">
+      <label>每组合模拟场数</label>
+      <input id="roundsInput" type="number" value="1000" min="1" step="1" style="width:90px;">
+      <label>计入 Top 数</label>
+      <input id="headInput" type="number" value="4" min="1" step="1" style="width:70px;">
+      <label><input id="targetFactorCb" type="checkbox" checked> 靶子带权</label>
+      <label><input id="teammateFactorCb" type="checkbox" checked> 队友带权</label>
+      <label><input id="keepRqCb" type="checkbox"> keep-rq</label>
+      <label>明细模式</label>
+      <select id="detailModeSelect" style="width:110px;">
+        <option value="every">every</option>
+        <option value="top">top</option>
+        <option value="none">none</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <button id="runBtn">开始计算</button>
+      <button id="loadBtn" class="secondary">重新加载靶子</button>
+      <span id="status" class="status">正在加载 WASM…</span>
+    </div>
   </div>
 
   <div id="results"></div>
 </div>
 
-<script>
-(() => {
-  "use strict";
+<script type="module">
+const $ = id => document.getElementById(id);
 
-  const $ = id => document.getElementById(id);
-  const playersInput = $("playersInput");
-  const mateFileSelect = $("mateFileSelect");
-  const mateCustomPath = $("mateCustomPath");
-  const oppFileSelect = $("oppFileSelect");
-  const oppCustomPath = $("oppCustomPath");
-  const topNInput = $("topNInput");
-  const runBtn = $("runBtn");
-  const expandAllBtn = $("expandAllBtn");
-  const statusEl = $("status");
-  const resultsEl = $("results");
+const statusEl = $("status");
+const resultsEl = $("results");
 
-  // 切换自定义路径输入框
-  for (const [sel, inp] of [[mateFileSelect, mateCustomPath], [oppFileSelect, oppCustomPath]]) {
-    sel.addEventListener("change", () => {
-      inp.style.display = sel.value === "__custom__" ? "inline-block" : "none";
-    });
+let wasmReady = false;
+let openboxPair = null;
+
+async function ensureWasm() {
+  if (wasmReady) return;
+  statusEl.textContent = "正在加载 WASM 模块…";
+  const mod = await import("./pkg/tswn_wasm.js");
+  await mod.default();
+  openboxPair = mod.openbox_pair;
+  wasmReady = true;
+  statusEl.textContent = "WASM 已就绪。";
+}
+
+// 文件选择与自定义路径切换
+for (const [sel, inp] of [
+  [$("targetsFileSelect"), $("targetsCustomPath")],
+  [$("teammatesFileSelect"), $("teammatesCustomPath")],
+]) {
+  sel.addEventListener("change", () => {
+    inp.style.display = sel.value === "__custom__" ? "inline-block" : "none";
+  });
+}
+
+function resolveUrl(select, customInput) {
+  if (select.value === "__custom__") {
+    const p = customInput.value.trim();
+    if (!p) throw new Error("请输入自定义路径");
+    return p;
   }
+  return `./DataExtra/${select.value}`;
+}
 
-  // ====== 解析 TOML 靶子 ======
-  function parseTomlTargets(text) {
-    const out = [];
-    const blocks = text.split(/\[\[targets\]\]/).slice(1);
-    for (const block of blocks) {
-      const fm = block.match(/^\s*factor\s*=\s*([\d.eE+-]+)/m);
-      if (!fm) continue;
-      const factor = parseFloat(fm[1]);
-      if (!Number.isFinite(factor)) continue;
-      const pm = block.match(/^\s*players\s*=\s*\[([\s\S]*?)\]/m);
-      if (!pm) continue;
-      const str = pm[1];
-      const players = [];
-      let i = 0;
-      while (i < str.length) {
-        if (str[i] === '"') {
-          let s = ""; i++;
-          while (i < str.length && str[i] !== '"') {
-            if (str[i] === "\\" && i + 1 < str.length) {
-              const n = str[i + 1];
-              s += n === "n" ? "\n" : n === "t" ? "\t" : n;
-              i += 2;
-            } else s += str[i++];
-          }
-          i++; players.push(s);
-        } else i++;
-      }
-      if (players.length) out.push({ factor, players });
-    }
-    return out;
-  }
+async function loadFileInto(url, textarea) {
+  const resp = await fetch(url, { cache: "no-store" });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status} @ ${url}`);
+  textarea.value = await resp.text();
+}
 
-  // ====== 解析纯文本（兼容 factor 名字 和纯名字） ======
-  function parseTextTargets(text) {
-    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    const out = [];
-    for (const line of lines) {
-      if (line.startsWith("#")) continue;
-      const m = line.match(/^(\d+(?:\.\d+)?)\s+(.+)$/);
-      if (m) {
-        const factor = parseFloat(m[1]);
-        if (factor > 0 && factor <= 10) {
-          const rest = m[2].trim();
-          const parts = rest.split("+").map(s => s.trim()).filter(Boolean);
-          out.push({ factor, players: parts.length === 2 ? parts : [rest] });
-          continue;
-        }
-      }
-      const parts = line.split("+").map(s => s.trim()).filter(Boolean);
-      out.push({ factor: 1.0, players: parts.length === 2 ? parts : [line] });
-    }
-    return out;
-  }
+async function loadTargets() {
+  const tUrl = resolveUrl($("targetsFileSelect"), $("targetsCustomPath"));
+  const mUrl = resolveUrl($("teammatesFileSelect"), $("teammatesCustomPath"));
+  statusEl.textContent = "正在加载靶子文件…";
+  await Promise.all([
+    loadFileInto(tUrl, $("targetsText")),
+    loadFileInto(mUrl, $("teammatesText")),
+  ]);
+  statusEl.textContent = "靶子已加载。";
+}
 
-  // ====== 从 URL 拉取并解析 ======
-  async function fetchTargets(url) {
-    const resp = await fetch(url, { mode: "cors", cache: "no-store" });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status} @ ${url}`);
-    const text = await resp.text();
-    const parsed = text.trim().startsWith("[[") ? parseTomlTargets(text) : parseTextTargets(text);
-    if (!parsed.length) throw new Error(`解析不到有效靶子: ${url}`);
-    return parsed;
-  }
-
-  // ====== 构建 URL ======
-  function resolveUrl(select, customInput) {
-    if (select.value === "__custom__") {
-      const p = customInput.value.trim();
-      if (!p) throw new Error("请输入自定义文件路径");
-      return p;
-    }
-    // 相对 openbox/ 目录
-    return `./DataExtra/${select.value}`;
-  }
-
-  // ====== 核心：Pair 评分可视化 ======
-  async function run() {
-    runBtn.disabled = true;
-    statusEl.textContent = "正在拉取靶子…";
-    resultsEl.innerHTML = "";
-
-    try {
-      const mateUrl = resolveUrl(mateFileSelect, mateCustomPath);
-      const oppUrl = resolveUrl(oppFileSelect, oppCustomPath);
-
-      const [mateTargets, oppTargets] = await Promise.all([
-        fetchTargets(mateUrl),
-        fetchTargets(oppUrl),
-      ]);
-
-      const players = playersInput.value.split(/[\s\n]+/).filter(Boolean);
-      if (!players.length) throw new Error("请输入至少一个待测号");
-
-      const topN = Math.max(1, parseInt(topNInput.value, 10) || 4);
-
-      statusEl.textContent = `已加载：队友 ${mateTargets.length} 个，对手 ${oppTargets.length} 个。开始计算…`;
-
-      // 只展示第一个待测号的详细过程（如果多个，也只计算第一个用于演示）
-      const player = players[0];
-
-      resultsEl.appendChild(renderPlayerProcess(player, mateTargets, oppTargets, topN));
-
-      statusEl.textContent = `完成。展示待测号「${player}」的完整过程（TopN=${topN}）。`;
-    } catch (e) {
-      statusEl.textContent = `❌ 出错：${e.message}`;
-      console.error(e);
-    } finally {
-      runBtn.disabled = false;
+// 解析 openbox_pair 的输出
+// 典型输出：
+// 202.88 😆🤨😁😋😔🫢🤩@新纪元
+//   51.04 智障 YRj4wIzaR5s1@Afterglow
+//   50.67 ^o^ Fm$UD2EM@KODU大好人
+//   ...
+function parsePairOutput(output) {
+  const lines = output.split(/\r?\n/u);
+  const players = [];
+  let current = null;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const leadingSpaces = line.match(/^\s*/u)[0].length;
+    if (leadingSpaces === 0) {
+      // 选手总分行
+      current = { totalLine: line.trim(), details: [] };
+      players.push(current);
+    } else if (current) {
+      current.details.push(line.trim());
     }
   }
+  // 解析每个选手的明细
+  for (const p of players) {
+    const parts = p.totalLine.split(/\s+/u);
+    p.total = parseFloat(parts[0]);
+    p.name = parts.slice(1).join(" ");
+    p.detailItems = p.details.map(d => {
+      const m = d.match(/^([\d.]+)\s+(.+)$/u);
+      if (!m) return { raw: d };
+      return { score: parseFloat(m[1]), mate: m[2] };
+    }).filter(x => x.mate);
+  }
+  return players;
+}
 
-  // ====== 渲染单个待测号的完整过程 ======
-  function renderPlayerProcess(player, mateTargets, oppTargets, topN) {
-    const wrap = document.createElement("div");
+function renderPlayerProcess(player, head) {
+  const wrap = document.createElement("div");
 
-    // 标题
-    const title = document.createElement("h2");
-    title.style.cssText = "font-size:16px;color:#93c5fd;margin:0 0 10px;";
-    title.textContent = `待测号：${player}`;
-    wrap.appendChild(title);
+  const h2 = document.createElement("h2");
+  h2.style.cssText = "font-size:16px;color:#93c5fd;margin:10px 0 8px;";
+  h2.textContent = `选手：${player.name}`;
+  wrap.appendChild(h2);
 
-    // 步骤 0：概览
-    wrap.appendChild(makeStep(
-      "步骤 0 — 概览",
-      `待测号「${player}」 × ${mateTargets.length} 个队友 × ${oppTargets.length} 个对手 = ${mateTargets.length * oppTargets.length} 场对战`,
-      `<p class="muted">每个“队友”会与待测号组成二人组，然后与所有“对手”各打一场，得到一组胜率。</p>
-       <p class="muted">这些胜率按对手 factor 加权平均，再乘以队友自身的 factor，得到该队友的“加权分”。</p>
-       <p class="muted">最后按加权分降序取前 ${topN} 个，求和即为该待测号的最终评分。</p>`
-    ));
-
-    // 计算每个队友的结果
-    const mateResults = [];
-
-    for (let mi = 0; mi < mateTargets.length; mi++) {
-      const mate = mateTargets[mi];
-      const mateName = mate.players[0];
-      const mateFactor = mate.factor;
-
-      const rows = [];
-      let weightedSum = 0;
-      let factorSum = 0;
-
-      for (let oi = 0; oi < oppTargets.length; oi++) {
-        const opp = oppTargets[oi];
-        // 这里演示用随机数代替真实对战胜率（实际由 WASM 计算）
-        // 为了可视化过程，使用确定性伪随机，便于复现
-        const winRate = pseudoRandom(player, mateName, opp.players[0]);
-        weightedSum += winRate * opp.factor;
-        factorSum += opp.factor;
-        rows.push({ oppName: opp.players.join(" + "), winRate, factor: opp.factor });
-      }
-
-      const avg = factorSum > 0 ? weightedSum / factorSum : 0;
-      const rawScore = avg * 100;
-      const weightedScore = rawScore * mateFactor;
-
-      mateResults.push({
-        mateIdx: mi,
-        mateName,
-        mateFactor,
-        rows,
-        weightedSum,
-        factorSum,
-        avg,
-        rawScore,
-        weightedScore,
-      });
-    }
-
-    // 排序取 TopN
-    mateResults.sort((a, b) => b.weightedScore - a.weightedScore);
-    const topNResults = mateResults.slice(0, topN);
-    const finalScore = topNResults.reduce((sum, m) => sum + m.weightedScore, 0);
-
-    // 为每个队友生成一个可折叠的步骤
-    for (const mr of mateResults) {
-      const stepTitle = `步骤 ${mr.mateIdx + 1} — 队友「${mr.mateName}」`;
-      const isTop = topNResults.includes(mr);
-      const badge = isTop ? `<span class="badge" style="background:#b45309;color:#fde68a;">TopN</span>` : "";
-
-      const body = `
-        <table>
-          <thead>
-            <tr>
-              <th>对手</th>
-              <th class="num">胜率</th>
-              <th class="num">对手 factor</th>
-              <th class="num">胜率 × factor</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${mr.rows.map(r => `
-              <tr>
-                <td>${r.oppName}</td>
-                <td class="num">${r.winRate.toFixed(4)}</td>
-                <td class="num">${r.factor.toFixed(4)}</td>
-                <td class="num">${(r.winRate * r.factor).toFixed(4)}</td>
-              </tr>
-            `).join("")}
-          </tbody>
-        </table>
-        <div class="formula">
-          <div>加权和 = Σ(胜率 × 对手 factor) = <strong>${mr.weightedSum.toFixed(4)}</strong></div>
-          <div>权重和 = Σ(对手 factor) = <strong>${mr.factorSum.toFixed(4)}</strong></div>
-          <div>加权平均胜率 = ${mr.weightedSum.toFixed(4)} / ${mr.factorSum.toFixed(4)} = <strong>${mr.avg.toFixed(6)}</strong></div>
-          <div>原始分 (0-100) = ${mr.avg.toFixed(6)} × 100 = <strong>${mr.rawScore.toFixed(4)}</strong></div>
-          <div>★ 加权分 = 原始分 × 队友 factor (${mr.mateFactor.toFixed(4)}) = <strong>${mr.weightedScore.toFixed(4)}</strong></div>
-        </div>
-      `;
-
-      wrap.appendChild(makeStep(stepTitle, badge, body, isTop));
-    }
-
-    // 最终汇总
-    const topNRows = topNResults.map((m, i) => `
-      <tr class="${i < topN ? "highlight" : ""}">
+  // 步骤 1：解析明细
+  if (player.detailItems && player.detailItems.length) {
+    const detailRows = player.detailItems.map((d, i) => `
+      <tr>
         <td class="num">${i + 1}</td>
-        <td>${m.mateName}</td>
-        <td class="num">${m.weightedScore.toFixed(4)}</td>
-        <td class="num">${m.mateFactor.toFixed(4)}</td>
+        <td class="num">${d.score.toFixed(4)}</td>
+        <td>${d.mate}</td>
       </tr>
     `).join("");
 
-    const finalBody = `
-      <table>
-        <thead><tr><th>#</th><th>队友</th><th class="num">加权分</th><th class="num">队友 factor</th></tr></thead>
-        <tbody>${topNRows}</tbody>
-      </table>
-      <div class="formula" style="margin-top:8px;">
-        <div>Top${topN} 加权分之和 = ${topNResults.map(m => m.weightedScore.toFixed(4)).join(" + ")}</div>
-        <div style="margin-top:6px;" class="final-score">最终得分 = ${finalScore.toFixed(4)}</div>
-      </div>
-    `;
-
-    wrap.appendChild(makeStep(
-      `最终汇总 — Top${topN} 求和`,
-      `<span class="badge" style="background:#b45309;color:#fde68a;">${finalScore.toFixed(4)}</span>`,
-      finalBody,
-      true
-    ));
-
-    return wrap;
+    const step1 = makeStep(
+      "步骤 1 — 队友明细（来自 openbox_pair 输出）",
+      `<span class="badge">${player.detailItems.length} 个队友</span>`,
+      `
+        <table>
+          <thead><tr><th>#</th><th class="num">加权分</th><th>队友</th></tr></thead>
+          <tbody>${detailRows}</tbody>
+        </table>
+        <p class="muted" style="margin-top:6px;">这些分数是每个队友与选手组成二人组后，对战全部对手并按对手 factor 加权平均、再乘以队友 factor 得到的加权分。</p>
+      `
+    );
+    wrap.appendChild(step1);
   }
 
-  // ====== 确定性伪随机（用于演示） ======
-  function pseudoRandom(...strs) {
-    let h = 2166136261;
-    const s = strs.join("|");
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    // 映射到 0.3 ~ 0.7 之间，看起来像胜率
-    return 0.3 + ((h >>> 0) % 10000) / 10000 * 0.4;
+  // 步骤 2：TopN 求和验证
+  if (player.detailItems && player.detailItems.length) {
+    const sorted = [...player.detailItems].sort((a, b) => b.score - a.score);
+    const topN = sorted.slice(0, head);
+    const sum = topN.reduce((s, d) => s + d.score, 0);
+
+    const topRows = topN.map((d, i) => `
+      <tr class="${i < head ? 'highlight' : ''}">
+        <td class="num">${i + 1}</td>
+        <td class="num">${d.score.toFixed(4)}</td>
+        <td>${d.mate}</td>
+      </tr>
+    `).join("");
+
+    const formula = topN.map(d => d.score.toFixed(4)).join(" + ") + ` = ${sum.toFixed(4)}`;
+
+    const step2 = makeStep(
+      `步骤 2 — Top ${head} 求和验证`,
+      `<span class="badge" style="background:#b45309;color:#fde68a;">${sum.toFixed(4)}</span>`,
+      `
+        <table>
+          <thead><tr><th>#</th><th class="num">加权分</th><th>队友</th></tr></thead>
+          <tbody>${topRows}</tbody>
+        </table>
+        <div class="formula">Top ${head} 之和：${formula}</div>
+        <div class="formula">openbox_pair 给出的总分：${player.total.toFixed(4)}</div>
+        <div class="formula ${Math.abs(sum - player.total) < 0.01 ? '' : 'highlight'}">
+          ${Math.abs(sum - player.total) < 0.01 ? '✓ 与 openbox_pair 总分一致' : '⚠️ 与 openbox_pair 总分不一致，请检查 head 或明细模式'}
+        </div>
+      `
+    );
+    wrap.appendChild(step2);
   }
 
-  // ====== 生成可折叠步骤 ======
-  function makeStep(title, badgeHtml, bodyHtml, open = false) {
-    const sec = document.createElement("div");
-    sec.className = "step-section" + (open ? " open" : "");
-    sec.innerHTML = `
-      <div class="step-header">
-        <span>${title}</span>
-        ${badgeHtml || ""}
-      </div>
-      <div class="step-body">${bodyHtml}</div>
-    `;
-    sec.querySelector(".step-header").addEventListener("click", () => {
-      sec.classList.toggle("open");
-    });
-    return sec;
-  }
+  // 原始输出（可折叠）
+  const rawStep = makeStep(
+    "原始 openbox_pair 输出",
+    `<span class="badge">raw</span>`,
+    `<pre class="raw">${escapeHtml(player.totalLine + '\n' + player.details.map(d => '  ' + d).join('\n'))}</pre>`
+  );
+  wrap.appendChild(rawStep);
 
-  // ====== 事件 ======
-  runBtn.addEventListener("click", run);
-  expandAllBtn.addEventListener("click", () => {
-    document.querySelectorAll(".step-section").forEach(s => s.classList.add("open"));
+  return wrap;
+}
+
+function makeStep(title, badgeHtml, bodyHtml, open = false) {
+  const sec = document.createElement("div");
+  sec.className = "step" + (open ? " open" : "");
+  sec.innerHTML = `
+    <div class="step-header">
+      <span>${title}</span>
+      ${badgeHtml || ""}
+      <span class="arrow">▶</span>
+    </div>
+    <div class="step-body">${bodyHtml}</div>
+  `;
+  sec.querySelector(".step-header").addEventListener("click", () => {
+    sec.classList.toggle("open");
   });
+  return sec;
+}
 
-  // 初始自动运行一次
-  run();
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+async function run() {
+  if (!wasmReady) await ensureWasm();
+
+  const targets = $("targetsText").value.trim();
+  const players = $("playersText").value.trim();
+  const teammates = $("teammatesText").value.trim();
+  if (!targets || !players || !teammates) {
+    statusEl.textContent = "targets / players / teammates 都不能为空。";
+    return;
+  }
+
+  const rounds = Math.max(1, parseInt($("roundsInput").value, 10) || 1000);
+  const head = Math.max(1, parseInt($("headInput").value, 10) || 4);
+  const targetFactor = $("targetFactorCb").checked;
+  const teammateFactor = $("teammateFactorCb").checked;
+  const keepRq = $("keepRqCb").checked;
+  const detailMode = $("detailModeSelect").value;
+
+  statusEl.textContent = "正在调用 openbox_pair 计算…";
+  resultsEl.innerHTML = "";
+
+  try {
+    const output = openboxPair(
+      targets,
+      players,
+      teammates,
+      rounds,
+      head,
+      targetFactor,
+      false,   // playerDoublePlus
+      false,   // teammateDoublePlus
+      teammateFactor,
+      keepRq,
+      detailMode
+    );
+
+    const parsed = parsePairOutput(output);
+    if (!parsed.length) {
+      statusEl.textContent = "openbox_pair 返回了空结果。";
+      resultsEl.innerHTML = `<pre class="raw">${escapeHtml(output)}</pre>`;
+      return;
+    }
+
+    for (const player of parsed) {
+      resultsEl.appendChild(renderPlayerProcess(player, head));
+    }
+
+    statusEl.textContent = `完成：${parsed.length} 个选手。`;
+  } catch (e) {
+    statusEl.textContent = `计算出错：${e.message || e}`;
+    console.error(e);
+  }
+}
+
+// 事件
+$("runBtn").addEventListener("click", run);
+$("loadBtn").addEventListener("click", async () => {
+  try { await loadTargets(); } catch (e) { statusEl.textContent = `加载失败：${e.message}`; }
+});
+
+// 初始化
+(async () => {
+  try {
+    await ensureWasm();
+    await loadTargets();
+    statusEl.textContent = "就绪。点击“开始计算”。";
+  } catch (e) {
+    statusEl.textContent = `初始化失败：${e.message || e}`;
+    console.error(e);
+  }
 })();
 </script>
 </body>
