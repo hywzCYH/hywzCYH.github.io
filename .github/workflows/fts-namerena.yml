@@ -1,7 +1,39 @@
+# FiN.cpp v1.0.0：在原 4 评分族之外新增 SPnew-2 的 SCP/SFZ/SWC/SFS/SPJ 五项评分
+# 新增模型文件 NrD/cp0、fp0、wc0、fs0、pj0 随 checkout 落地，Actions 不使用 URL 下载模型
+# 达标口径（在 FiN.cpp 内部，YAML 不传参）：e8>=652 且 9 项评分中至少一项达到对应阈值
+#   阈值顺序(槽位) SQP/SQD/SPP/SCQD/SCP/SFZ/SWC/SFS/SPJ = 5400/6200/8000/4000/4100/4200/4100/4000/4100
+# 合并后固定顺序：E8_MAX 行、9 行 SCORE_MAX、达标纯名字行
 name: DOA name scan
 
 on:
   workflow_dispatch:
+    inputs:
+      team:
+        description: 'Team name'
+        required: true
+        default: 'limit3220'
+      prefix_mode:
+        description: 'AtoT (letter + test_id) or custom'
+        required: true
+        default: 'AtoT'
+        type: choice
+        options: [AtoT, custom]
+      prefix_custom:
+        description: 'Custom prefix used when prefix_mode=custom'
+        required: false
+        default: ''
+      start_default:
+        description: 'Default start number (each matrix item may override)'
+        required: true
+        default: '0'
+      duration:
+        description: 'Scan duration in seconds'
+        required: true
+        default: '10800'
+      test_id:
+        description: 'Test ID, must be 3 digits'
+        required: true
+        default: '001'
 
 permissions:
   contents: write
@@ -14,133 +46,198 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 230
     strategy:
       fail-fast: false
       max-parallel: 20
+      # T 表示 trillion 的语义仅作注释；prefix 本身仍是字符串，例如 T001
       matrix:
         include:
-        - id: 1
-          start: '0'
-          end: '4999999999'
-        - id: 2
-          start: '5000000000'
-          end: '9999999999'
-        - id: 3
-          start: '10000000000'
-          end: '14999999999'
-        - id: 4
-          start: '15000000000'
-          end: '19999999999'
-        - id: 5
-          start: '20000000000'
-          end: '24999999999'
-        - id: 6
-          start: '25000000000'
-          end: '29999999999'
-        - id: 7
-          start: '30000000000'
-          end: '34999999999'
-        - id: 8
-          start: '35000000000'
-          end: '39999999999'
-        - id: 9
-          start: '40000000000'
-          end: '44999999999'
-        - id: 10
-          start: '45000000000'
-          end: '49999999999'
-        - id: 11
-          start: '50000000000'
-          end: '54999999999'
-        - id: 12
-          start: '55000000000'
-          end: '59999999999'
-        - id: 13
-          start: '60000000000'
-          end: '64999999999'
-        - id: 14
-          start: '65000000000'
-          end: '69999999999'
-        - id: 15
-          start: '70000000000'
-          end: '74999999999'
-        - id: 16
-          start: '75000000000'
-          end: '79999999999'
-        - id: 17
-          start: '80000000000'
-          end: '84999999999'
-        - id: 18
-          start: '85000000000'
-          end: '89999999999'
-        - id: 19
-          start: '90000000000'
-          end: '94999999999'
-        - id: 20
-          start: '95000000000'
-          end: '99999999999'
+          - id: 1
+            letter: A
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'A', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 2
+            letter: B
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'B', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 3
+            letter: C
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'C', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 4
+            letter: D
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'D', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 5
+            letter: E
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'E', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 6
+            letter: F
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'F', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 7
+            letter: G
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'G', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 8
+            letter: H
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'H', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 9
+            letter: I
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'I', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 10
+            letter: J
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'J', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 11
+            letter: K
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'K', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 12
+            letter: L
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'L', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 13
+            letter: M
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'M', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 14
+            letter: N
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'N', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 15
+            letter: O
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'O', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 16
+            letter: P
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'P', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 17
+            letter: Q
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'Q', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 18
+            letter: R
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'R', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 19
+            letter: S
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'S', inputs.test_id) || inputs.prefix_custom }}"
+          - id: 20
+            letter: T
+            start: ${{ inputs.start_default }}
+            prefix: "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', 'T', inputs.test_id) || inputs.prefix_custom }}"
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 5
       - name: Build scanner
-        run: g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ForiOsNature.cpp -o ForiOsNature
+        timeout-minutes: 10
+        run: g++ -O3 -std=c++17 -pthread -Wall -Wextra -Wpedantic 'FiN.cpp' -o ForiOsNature_fast_3
       - name: Scan assigned range
+        timeout-minutes: 195
         run: |
-          ./ForiOsNature --start '${{ matrix.start }}' --end '${{ matrix.end }}' --out "result-${{ matrix.id }}.txt"
+          mkdir -p ResultsSieve
+          timeout 190m ./ForiOsNature_fast_3 --start '${{ matrix.start }}' --duration '${{ inputs.duration }}' --team '${{ inputs.team }}' --prefix '${{ matrix.prefix }}' --out "ResultsSieve/${{ matrix.prefix }}_${{ inputs.team }}_${{ matrix.start }}.txt"
       - uses: actions/upload-artifact@v4
+        timeout-minutes: 10
         with:
-          name: doa-results-${{ matrix.id }}
-          path: result-${{ matrix.id }}.txt
+          name: ${{ matrix.prefix }}_${{ inputs.team }}_${{ matrix.start }}
+          path: ResultsSieve/${{ matrix.prefix }}_${{ inputs.team }}_${{ matrix.start }}.txt
           if-no-files-found: error
 
   publish:
     needs: scan
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 5
         with:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
+        timeout-minutes: 10
         with:
-          pattern: doa-results-*
+          pattern: '*_${{ inputs.team }}_*'
           path: doa-artifacts
       - name: Combine pure names
+        timeout-minutes: 10
         run: |
           python3 - <<'PY'
+          import re
           from pathlib import Path
 
-          output = Path("FTS00.1-results.txt")
-          seen = set()
-          with output.open("w", encoding="utf-8") as merged:
-              for job in range(1, 21):
-                  result = Path("doa-artifacts") / f"doa-results-{job}" / f"result-{job}.txt"
-                  with result.open(encoding="utf-8") as source:
-                      for line in source:
-                          name = line.rstrip("\r\n")
-                          if name and name not in seen:
-                              seen.add(name)
-                              merged.write(name + "\n")
-          print(f"Saved {len(seen)} unique names to {output}")
+          keys = ["SQP", "SQD", "SPP", "SCQD", "SCP", "SFZ", "SWC", "SFS", "SPJ"]
+          score_max = {k: None for k in keys}
+          e8_max = None
+          e8_names = set()
+          names = set()
+
+          for result in sorted(Path("doa-artifacts").rglob("*.txt")):
+              for line in result.read_text(encoding="utf-8").splitlines():
+                  line = line.rstrip("\r\n")
+                  if not line:
+                      continue
+                  if line.startswith("E8_MAX="):
+                      value_text, sep, name = line[len("E8_MAX="):].partition("\t")
+                      if not sep:
+                          continue
+                      value = float(value_text)
+                      if e8_max is None or value > e8_max:
+                          e8_max = value
+                          e8_names = {name}
+                      elif value == e8_max:
+                          e8_names.add(name)
+                      continue
+                  match = re.match(r"^SCORE_MAX\[(SQP|SQD|SPP|SCQD|SCP|SFZ|SWC|SFS|SPJ)\]=(.+)$", line)
+                  if match:
+                      value = float(match.group(2))
+                      key = match.group(1)
+                      if score_max[key] is None or value > score_max[key]:
+                          score_max[key] = value
+                      continue
+                  names.add(line)
+
+          out_dir = Path("ResultsSieve")
+          out_dir.mkdir(parents=True, exist_ok=True)
+          final_path = out_dir / ("${{ inputs.team }}_${{ inputs.test_id }}_final.txt")
+          with final_path.open("w", encoding="utf-8") as merged:
+              if e8_max is not None:
+                  for name in sorted(e8_names):
+                      merged.write(f"E8_MAX={e8_max:.2f}\t{name}\n")
+              for key in keys:
+                  value = score_max[key] if score_max[key] is not None else 0.0
+                  merged.write(f"SCORE_MAX[{key}]={value:.2f}\n")
+              for name in sorted(names):
+                  merged.write(name + "\n")
+          print(f"Saved {final_path} with {len(names)} unique names")
           PY
       - name: Publish results to repository
+        timeout-minutes: 15
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add FTS00.1-results.txt
+          mkdir -p ResultsSieve
+          git add "ResultsSieve/${{ inputs.team }}_${{ inputs.test_id }}_final.txt"
           if git diff --cached --quiet; then
-            echo "FTS00.1-results.txt is unchanged."
+            echo "Result file is unchanged."
           else
-            git commit -m "Add FTS scan results"
+            git commit -m "Add time-driven scan results"
             for attempt in 1 2 3; do
-              git fetch origin main
-              if ! git rebase -X theirs origin/main; then
-                echo "Could not rebase the results commit onto origin/main."
+              git fetch origin ${{ github.event.repository.default_branch }}
+              if ! git rebase -X theirs origin/${{ github.event.repository.default_branch }}; then
+                echo "Could not rebase the results commit onto origin/${{ github.event.repository.default_branch }}."
                 exit 1
               fi
-              if git push origin HEAD:main; then
+              if git push origin HEAD:${{ github.event.repository.default_branch }}; then
                 exit 0
               fi
-              echo "Push attempt ${attempt} failed; retrying with the latest origin/main."
+              echo "Push attempt ${attempt} failed; retrying with the latest origin/${{ github.event.repository.default_branch }}."
             done
             echo "Could not publish results after 3 attempts."
             exit 1
