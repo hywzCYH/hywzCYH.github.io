@@ -2,7 +2,8 @@
 # 新增模型文件 NrD/cp0、fp0、wc0、fs0、pj0 随 checkout 落地，Actions 不使用 URL 下载模型
 # 达标口径（在 FiN.cpp 内部，YAML 不传参）：e8>=652 且 9 项评分中至少一项达到对应阈值
 #   阈值顺序(槽位) SQP/SQD/SPP/SCQD/SCP/SFZ/SWC/SFS/SPJ = 5400/6200/8000/4000/4100/4200/4100/4000/4100
-# 合并后固定顺序：E8_MAX 行、9 行 SCORE_MAX、达标纯名字行
+# 合并后固定顺序：TOTAL_EST 行、E8_MAX 值行与 Name= 并列行、9 组 SCORE_MAX 值行与 Name= 并列行、达标纯名字行
+# timeout 全部由 inputs.duration 自动适配：prep 计算 → GNU timeout 秒数 / Scan step / scan job
 name: DOA name scan
 
 on:
@@ -11,7 +12,7 @@ on:
       team:
         description: 'Team name'
         required: true
-        default: 'limit3220'
+        default: 'HYWZ'
       prefix_mode:
         description: 'AtoT (letter + test_id) or custom'
         required: true
@@ -44,9 +45,33 @@ concurrency:
   queue: max
 
 jobs:
-  scan:
+  prep:
     runs-on: ubuntu-latest
-    timeout-minutes: 230
+    timeout-minutes: 5
+    outputs:
+      gnu_seconds: ${{ steps.calc.outputs.gnu_seconds }}
+      scan_step_min: ${{ steps.calc.outputs.scan_step_min }}
+      scan_job_min: ${{ steps.calc.outputs.scan_job_min }}
+    steps:
+      - name: Compute timeouts from duration
+        id: calc
+        run: |
+          D=${{ inputs.duration }}
+          gnu=$((D + 600))
+          scan_step=$(( (gnu + 59) / 60 + 5 ))
+          scan_job=$(( scan_step + 35 ))
+          if [ "$scan_job" -gt 360 ]; then
+            echo "duration too large: scan job timeout $scan_job > 360 minutes" >&2
+            exit 1
+          fi
+          echo "gnu_seconds=$gnu" >> "$GITHUB_OUTPUT"
+          echo "scan_step_min=$scan_step" >> "$GITHUB_OUTPUT"
+          echo "scan_job_min=$scan_job" >> "$GITHUB_OUTPUT"
+
+  scan:
+    needs: prep
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(needs.prep.outputs.scan_job_min) }}
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -140,10 +165,10 @@ jobs:
         timeout-minutes: 10
         run: g++ -O3 -std=c++17 -pthread -Wall -Wextra -Wpedantic 'FiN.cpp' -o ForiOsNature_fast_3
       - name: Scan assigned range
-        timeout-minutes: 195
+        timeout-minutes: ${{ fromJSON(needs.prep.outputs.scan_step_min) }}
         run: |
           mkdir -p ResultsSieve
-          timeout 190m ./ForiOsNature_fast_3 --start '${{ matrix.start }}' --duration '${{ inputs.duration }}' --team '${{ inputs.team }}' --prefix '${{ matrix.prefix }}' --out "ResultsSieve/${{ matrix.prefix }}_${{ inputs.team }}_${{ matrix.start }}.txt"
+          timeout ${{ needs.prep.outputs.gnu_seconds }}s ./ForiOsNature_fast_3 --start '${{ matrix.start }}' --duration '${{ inputs.duration }}' --team '${{ inputs.team }}' --prefix '${{ matrix.prefix }}' --out "ResultsSieve/${{ matrix.prefix }}_${{ inputs.team }}_${{ matrix.start }}.txt"
       - uses: actions/upload-artifact@v4
         timeout-minutes: 10
         with:
@@ -174,48 +199,67 @@ jobs:
 
           keys = ["SQP", "SQD", "SPP", "SCQD", "SCP", "SFZ", "SWC", "SFS", "SPJ"]
           score_max = {k: None for k in keys}
+          score_names = {k: set() for k in keys}
           e8_max = None
           e8_names = set()
           names = set()
+          speeds = []
+          duration = int("${{ inputs.duration }}")
 
           for result in sorted(Path("doa-artifacts").rglob("*.txt")):
+              current = None
               for line in result.read_text(encoding="utf-8").splitlines():
                   line = line.rstrip("\r\n")
                   if not line:
                       continue
+                  if line.startswith("SPEED="):
+                      speeds.append(float(line[len("SPEED="):]))
+                      current = None
+                      continue
                   if line.startswith("E8_MAX="):
-                      value_text, sep, name = line[len("E8_MAX="):].partition("\t")
-                      if not sep:
-                          continue
-                      value = float(value_text)
+                      value = float(line[len("E8_MAX="):])
                       if e8_max is None or value > e8_max:
                           e8_max = value
-                          e8_names = {name}
-                      elif value == e8_max:
-                          e8_names.add(name)
+                          e8_names = set()
+                      current = "E8" if value == e8_max else None
                       continue
                   match = re.match(r"^SCORE_MAX\[(SQP|SQD|SPP|SCQD|SCP|SFZ|SWC|SFS|SPJ)\]=(.+)$", line)
                   if match:
-                      value = float(match.group(2))
                       key = match.group(1)
+                      value = float(match.group(2))
                       if score_max[key] is None or value > score_max[key]:
                           score_max[key] = value
+                          score_names[key] = set()
+                      current = key if value == score_max[key] else None
+                      continue
+                  if line.startswith("    Name="):
+                      name = line[len("    Name="):]
+                      if current == "E8":
+                          e8_names.add(name)
+                      elif current is not None:
+                          score_names[current].add(name)
                       continue
                   names.add(line)
 
+          total_est = sum(speeds) * duration / 1e12
+
           out_dir = Path("ResultsSieve")
           out_dir.mkdir(parents=True, exist_ok=True)
-          final_path = out_dir / ("${{ inputs.team }}_${{ inputs.test_id }}_final.txt")
+          final_path = Path("ResultsSieve/${{ inputs.team }}_${{ inputs.test_id }}_final.txt")
           with final_path.open("w", encoding="utf-8") as merged:
+              merged.write(f"TOTAL_EST={total_est:.4f}T\n")
               if e8_max is not None:
+                  merged.write(f"E8_MAX={e8_max:.2f}\n")
                   for name in sorted(e8_names):
-                      merged.write(f"E8_MAX={e8_max:.2f}\t{name}\n")
+                      merged.write(f"    Name={name}\n")
               for key in keys:
                   value = score_max[key] if score_max[key] is not None else 0.0
                   merged.write(f"SCORE_MAX[{key}]={value:.2f}\n")
+                  for name in sorted(score_names[key]):
+                      merged.write(f"    Name={name}\n")
               for name in sorted(names):
                   merged.write(name + "\n")
-          print(f"Saved {final_path} with {len(names)} unique names")
+          print(f"Saved {final_path} with {len(names)} unique names, TOTAL_EST={total_est:.4f}T")
           PY
       - name: Publish results to repository
         timeout-minutes: 15
