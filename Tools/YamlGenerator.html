@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DOA Scan YAML 生成工具</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 16px; background: #f4f6f9; color: #222; }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #666; font-size: 13px; margin-bottom: 14px; }
+  .card { background: #fff; border: 1px solid #e2e6ec; border-radius: 10px; padding: 14px; margin-bottom: 14px; }
+  h2 { font-size: 15px; margin: 0 0 10px; color: #1f4e79; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+  .f { display: flex; flex-direction: column; gap: 4px; }
+  label { font-size: 12px; font-weight: 600; color: #444; }
+  input[type=text], input[type=number], select, textarea { width: 100%; padding: 7px 8px; border: 1px solid #ccd3db; border-radius: 6px; font-size: 13px; font-family: inherit; }
+  .hint { font-size: 11px; color: #888; }
+  .chk { flex-direction: row; align-items: center; gap: 6px; }
+  .chk label { font-weight: 500; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border: 1px solid #e2e6ec; padding: 4px 6px; text-align: center; }
+  th { background: #f0f4f8; }
+  table input { padding: 4px; font-size: 12px; text-align: center; }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { padding: 8px 14px; border: 0; border-radius: 6px; background: #1f6feb; color: #fff; font-size: 13px; cursor: pointer; }
+  button:hover { background: #155ac4; }
+  button.gray { background: #6c757d; }
+  button.green { background: #1a7f37; }
+  button.red { background: #c0392b; }
+  button.amber { background: #b26a00; }
+  #presetSel { max-width: 260px; }
+  #out { height: 460px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.45; white-space: pre; }
+  #status { margin-top: 8px; padding: 8px 10px; border-radius: 6px; font-size: 13px; display: none; }
+  .ok { background: #e6f4ea; color: #1a7f37; }
+  .err { background: #fdecea; color: #b3261e; white-space: pre-wrap; }
+  .man { font-size: 13px; line-height: 1.7; color: #333; }
+  .man h3 { font-size: 14px; margin: 16px 0 6px; color: #1f4e79; }
+  .man h3:first-child { margin-top: 0; }
+  .man ul, .man ol { margin: 4px 0 10px; padding-left: 22px; }
+  .man li { margin: 3px 0; }
+  .man code { background: #eef2f7; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  .man table { font-size: 12px; margin: 6px 0 10px; }
+  .man th, .man td { text-align: left; padding: 4px 8px; }
+  .man .note { background: #f0f6ff; border-left: 3px solid #1f6feb; padding: 8px 10px; margin: 8px 0; }
+  .man a { color: #1f6feb; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>DOA Scan YAML 生成工具</h1>
+  <div class="sub">单文件离线工具 · 适配 FiN.cpp v1.0.0（9 项评分最大值）· 生成纯文本 YAML，不执行任何操作 · 可手改 textarea 再复制/导出 · <a href="#manual">查看使用说明书 ↓</a></div>
+
+  <!-- ============ 上半：参数表单 ============ -->
+  <div class="card">
+    <h2>基础参数</h2>
+    <div class="grid">
+      <div class="f"><label>workflow 名称</label><input type="text" id="wfName"></div>
+      <div class="f"><label>源文件名</label><input type="text" id="srcFile"></div>
+      <div class="f"><label>可执行文件名</label><input type="text" id="exeFile"></div>
+      <div class="f"><label>编译命令模板（(src)/(exe) 占位）</label><input type="text" id="compileCmd"></div>
+      <div class="f"><label>默认 team</label><input type="text" id="team"></div>
+      <div class="f"><label>默认 prefix_mode</label><select id="prefixMode"><option value="AtoT">AtoT</option><option value="custom">custom</option></select></div>
+      <div class="f"><label>默认 prefix_custom</label><input type="text" id="prefixCustom"></div>
+      <div class="f"><label>默认 start_default（非负整数）</label><input type="text" id="startDefault"></div>
+      <div class="f"><label>默认 duration（正整数秒）</label><input type="text" id="duration"></div>
+      <div class="f"><label>默认 test_id（三位数字）</label><input type="text" id="testId" maxlength="3"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>输出 / 命名模板</h2>
+    <div class="grid">
+      <div class="f"><label>输出目录</label><input type="text" id="outDir"></div>
+      <div class="f"><label>局部输出文件名模板</label><input type="text" id="localTpl"><span class="hint">占位：(prefix) (team) (start) (test_id)</span></div>
+      <div class="f"><label>artifact 名称模板</label><input type="text" id="artifactTpl"></div>
+      <div class="f"><label>最终文件路径模板</label><input type="text" id="finalTpl"></div>
+      <div class="f"><label>artifact 下载目录名</label><input type="text" id="artifactDir"></div>
+      <div class="f"><label>导出文件名（txt）</label><input type="text" id="exportName"></div>
+      <div class="f"><label>评分 key 列表（逗号分隔，决定合并脚本的 SCORE_MAX 行）</label><input type="text" id="scoreKeys"><span class="hint">FiN.cpp v1.0.0 默认 9 项：4 原有 + SPnew-2 的 SCP/SFZ/SWC/SFS/SPJ；达标阈值在 FiN.cpp 常量（5400/6200/8000/4000 + 4100/4200/4100/4000/4100），YAML 不传参</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>并发 / 运行 / 推送</h2>
+    <div class="grid">
+      <div class="f"><label>concurrency group</label><input type="text" id="ccGroup"></div>
+      <div class="f"><label>cancel-in-progress</label><select id="ccCancel"><option value="false">false</option><option value="true">true</option></select></div>
+      <div class="f"><label>queue 值</label><input type="text" id="ccQueue"></div>
+      <div class="f chk"><input type="checkbox" id="ccQueueKeep"><label for="ccQueueKeep">保留 queue 字段</label></div>
+      <div class="f"><label>超时自动适配余量（秒）</label><input type="text" id="timeout"></div>
+      <div class="f"><label>max-parallel</label><input type="text" id="maxParallel"></div>
+      <div class="f"><label>推送分支策略</label><select id="branchPolicy"><option value="default_branch">default_branch</option><option value="main">硬编码 main</option></select></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Matrix（20 项：letter / start 覆盖 / prefix 逐项覆盖）</h2>
+    <div class="hint" style="margin-bottom:8px">start 留空 = 使用 inputs.start_default；prefix 覆盖留空 = AtoT 用 letter+test_id，custom 用 prefix_custom。T 表示 trillion 的语义仅作说明，prefix 本身仍是字符串。</div>
+    <table id="mtable"><thead><tr><th>ID</th><th>letter (A-T)</th><th>start 覆盖</th><th>prefix 逐项覆盖</th></tr></thead><tbody></tbody></table>
+  </div>
+
+  <!-- ============ 中间：操作按钮 ============ -->
+  <div class="card">
+    <h2>操作</h2>
+    <div class="btns">
+      <button onclick="doGenerate()">生成文本</button>
+      <button class="green" onclick="copyText()">一键复制</button>
+      <button onclick="exportTxt()">导出 txt</button>
+      <select id="presetSel"></select>
+      <button class="amber" onclick="applyPreset()">应用预设</button>
+      <button onclick="savePreset()">保存当前为预设</button>
+      <button class="red" onclick="deletePreset()">删除预设</button>
+      <button class="gray" onclick="clearOutput()">清除输出</button>
+      <button class="gray" onclick="resetForm()">恢复默认表单</button>
+    </div>
+    <div id="status"></div>
+  </div>
+
+  <!-- ============ 下半：纯文本 textarea ============ -->
+  <div class="card">
+    <h2>生成的 YAML 纯文本（可编辑）</h2>
+    <textarea id="out" spellcheck="false" placeholder="点击“生成文本”后，完整 YAML 显示在这里"></textarea>
+  </div>
+
+  <!-- ============ 底部：面向用户的说明书 ============ -->
+  <div class="card man" id="manual">
+    <h2>使用说明书（面向用户）</h2>
+    <h3>1. 这个工具是做什么的</h3>
+    <p>它是一个<strong>单文件、离线可用</strong>的 YAML 文本生成器：你在表单里填参数，点「生成文本」，下方 textarea 里出现一段完整的 GitHub Actions workflow YAML 纯文本。把这段文本保存为仓库的 <code>.github/workflows/*.yml</code>（例如 <code>fts-namerena.yml</code>），再在 GitHub 网页上用 workflow_dispatch 手动触发即可。</p>
+    <div class="note">工具<strong>不会执行</strong>扫描、不会编译、不会联网、不会上传任何数据；生成物只是 textarea 里的文本。没有 CDN、没有外部 JS/CSS，双击本 HTML 文件即可离线使用。</div>
+    <h3>2. 快速开始（3 步）</h3>
+    <ol>
+      <li>双击打开本 HTML；默认表单已经是一套可用参数（AtoT + HYWZ + 001 + 10800）。</li>
+      <li>点「生成文本」→ 检查下方 textarea 内容 → 点「一键复制」或「导出 txt」。</li>
+      <li>粘贴/改后缀为 <code>.yml</code> 放进仓库 <code>.github/workflows/</code>，commit 后在 Actions 页填 inputs 运行。</li>
+    </ol>
+    <h3>3. 表单字段说明</h3>
+    <table>
+      <tr><th>分组</th><th>字段</th><th>作用 / 默认值</th></tr>
+      <tr><td rowspan="3">基础参数</td><td>workflow 名称、源文件名、可执行文件名</td><td>默认 <code>DOA name scan time-driven</code> / <code>FiN.cpp</code> / <code>ForiOsNature_fast_3</code>；源文件名与可执行名会写进编译命令。</td></tr>
+      <tr><td>编译命令模板</td><td>默认含 <code>(src)</code>、<code>(exe)</code> 两个占位符，生成时替换为上面的文件名。不要写 <code>-march=native</code>。</td></tr>
+      <tr><td>team / prefix_mode / prefix_custom / start_default / duration / test_id</td><td>即 workflow_dispatch 的 6 个 inputs 默认值：<code>HYWZ</code> / <code>AtoT</code> / 空 / <code>0</code> / <code>10800</code> / <code>001</code>。test_id 每次运行自己填，必须是三位数字。</td></tr>
+      <tr><td rowspan="2">输出 / 命名模板</td><td>输出目录、局部输出文件名模板、artifact 名称模板、最终文件路径模板</td><td>默认 <code>ResultsSieve</code> / <code>(prefix)_(team)_(start).txt</code> / <code>(prefix)_(team)_(start)</code> / <code>ResultsSieve/(team)_(test_id)_final.txt</code>。占位符：<code>(prefix) (team) (start) (test_id)</code>。</td></tr>
+      <tr><td>artifact 下载目录名、导出文件名、评分 key 列表</td><td>默认 <code>doa-artifacts</code> / <code>workflow-generated.txt</code> / 9 项 <code>SQP,SQD,SPP,SCQD,SCP,SFZ,SWC,SFS,SPJ</code>；key 列表决定 publish 合并脚本输出几行 SCORE_MAX。</td></tr>
+      <tr><td>并发 / 运行 / 推送</td><td>concurrency group、cancel-in-progress、queue 值/是否保留、超时自动适配余量（秒）、max-parallel、推送分支策略</td><td>默认 <code>fts-name-scan</code> / <code>false</code> / <code>max</code> 且保留 / <code>600</code> / <code>20</code> / <code>default_branch</code>（优先 <code>github.event.repository.default_branch</code>，也可选硬编码 <code>main</code>）。</td></tr>
+      <tr><td>Matrix</td><td>20 项的 letter / start 覆盖 / prefix 逐项覆盖</td><td>letter 固定 A–T；start 留空 = 用 <code>inputs.start_default</code>，可逐项覆盖；prefix 覆盖留空时 AtoT 用 <code>letter+test_id</code>（A001…T001），custom 用 <code>prefix_custom</code> 或逐项写的值。T 表示 trillion 仅是语义注释，prefix 仍是字符串。</td></tr>
+    </table>
+    <h3>4. 操作按钮</h3>
+    <ul>
+      <li><strong>生成文本</strong>：先校验表单，通过后把完整 YAML 写入 textarea；失败时在按钮下方显示具体错误，<strong>不生成文本</strong>。</li>
+      <li><strong>一键复制</strong>：复制 textarea <em>当前内容</em>；优先 <code>navigator.clipboard.writeText</code>，失败自动回退 <code>document.execCommand('copy')</code>。成功后提示「已复制」。</li>
+      <li><strong>导出 txt</strong>：把 textarea 当前内容下载为 <code>.txt</code> 纯文本（文件名可在表单改，默认 <code>workflow-generated.txt</code>），不强制 <code>.yml</code>，后缀可自行改。</li>
+      <li><strong>清除输出</strong>：只清空 textarea，不动表单；<strong>恢复默认表单</strong>：把整个表单还原为默认值。两个动作分开，避免误清。</li>
+      <li>复制和导出都用 textarea 的当前内容，<strong>不会重新生成</strong>，所以你手改过的文本不会被覆盖。</li>
+    </ul>
+    <h3>5. 预设管理</h3>
+    <ul>
+      <li>内置两个预设：<code>默认 AtoT + HYWZ + 001 + 10800</code>、<code>自定义 prefix + HYWZ + 001 + 60</code>（后者给 20 项各写了不同的逐项 prefix）。</li>
+      <li><strong>应用预设</strong>：填充表单并立即重新生成文本；<strong>保存当前为预设</strong>：把完整表单参数存下来（<strong>不存生成文本</strong>）；<strong>删除预设</strong>：只能删用户预设，内置预设不可删。</li>
+      <li>用户预设保存在浏览器 <code>localStorage</code> 的 <code>namerena_yaml_presets_v1</code>；若浏览器禁用/不可用，自动降级为内存预设（仅当前页有效），不会报错。</li>
+    </ul>
+    <h3>6. 校验规则（不通过就不生成）</h3>
+    <ul>
+      <li>test_id 必须是三位数字；letter 必须是 A–T；duration、max-parallel 必须是正整数；start_default、各 start 覆盖、超时自动适配余量必须是非负整数；余量与 duration 推算出的 scan job timeout 不得超过 360 分钟硬限。</li>
+      <li>team、源文件名、可执行名、输出目录、下载目录名、导出名不能为空；prefix 非空；<strong>20 个 matrix 项的最终 prefix 不能重复</strong>（重复会导致 artifact 名冲突）。</li>
+      <li>最终路径模板必须包含输出目录；编译命令模板必须含 <code>(src)</code> 与 <code>(exe)</code>；评分 key 只能含字母/数字/下划线且不可重复。</li>
+    </ul>
+    <h3>7. 生成的 YAML 里有什么</h3>
+    <ul>
+      <li><strong>prep job</strong>：唯一职责是根据 <code>inputs.duration</code> 自动推算三层 timeout 并输出给 scan 使用。公式：<code>gnu_seconds = duration + 余量</code>（默认余量 600 秒）；<code>scan_step_min = ceil(gnu_seconds/60)+5</code>；<code>scan_job_min = scan_step_min+35</code>；若 <code>scan_job_min &gt; 360</code> 直接报错。默认 10800 秒时依次为 11400s / 195 / 230，与 190m &lt; 195 &lt; 230 &lt; 360 逐层自洽一致。</li>
+      <li><strong>scan job</strong>：<code>needs: prep</code>，job 与 Scan step 的 <code>timeout-minutes</code> 均引用 prep 的输出（<code>${{ fromJSON(...) }}</code>）；运行行前缀为 <code>timeout ${{ needs.prep.outputs.gnu_seconds }}s</code>。手动改 duration 时这三层全部跟着变，无需新增 input。20 项 matrix（A–T，各带 start 与 prefix）编译 <code>FiN.cpp</code> 后扫描，产物上传同名（不带 .txt）artifact，<code>if-no-files-found: error</code>。</li>
+      <li><strong>publish job</strong>：下载全部 artifact 到 <code>doa-artifacts</code>；Python 递归找所有 <code>.txt</code>，累和每个 runner 的 <code>SPEED=</code> 行乘 <code>inputs.duration</code> 得 <code>TOTAL_EST</code>（T），再按「E8_MAX 取全局最大并保留并列 → 每个 SCORE_MAX key 取最大并保留并列 → 纯名字去重排序」合并，写入 <code>ResultsSieve/${{ inputs.team }}_${{ inputs.test_id }}_final.txt</code>；commit 后用 rebase/push 三次重试推到默认分支。</li>
+      <li>保留 <code>concurrency</code> 的 group / <code>cancel-in-progress: false</code> / <code>queue: max</code>（表单可关闭 queue 字段）、<code>permissions: contents: write</code>、<code>max-parallel: 20</code>、<code>fail-fast: false</code>。</li>
+    </ul>
+    <h3>8. 输出文件格式与达标口径</h3>
+    <ul>
+      <li>固定顺序、无表头：① 第一行 <code>TOTAL_EST=&lt;四位小数&gt;T</code>（20 个 runner 最后一条速度累和 × duration ÷ 10¹² 的估算总测号量）；② <code>E8_MAX=&lt;两位小数&gt;</code> 值行，后跟若干 <code>    Name=&lt;name@team&gt;</code> 并列行（4 空格缩进，一行一个，字典序）；③ 9 组 <code>SCORE_MAX[标签]=&lt;两位小数&gt;</code> 值行，各后跟自己的 <code>    Name=</code> 并列行；④ 达标纯名字行（<code>name@team</code>，无 Name= 提示符、无系数/标签，去重排序）。局部结果文件末尾还有 <code>SPEED=</code> 标记行，仅供合并估算，不进入最终文件。</li>
+      <li>9 项评分与模型文件：<code>SQP←NrD/qp0</code>、<code>SQD←NrD/qd0</code>、<code>SPP←NrD/pp0</code>、<code>SCQD←NrD/cqd0 + NrD/cqd3</code>；SPnew-2 五项 <code>SCP←cp0</code>、<code>SFZ←fp0</code>、<code>SWC←wc0</code>、<code>SFS←fs0</code>、<code>SPJ←pj0</code>。这 10 个模型文件随 checkout 落地，<strong>Actions 不从 URL 下载模型</strong>。</li>
+      <li>达标阈值写在 <code>FiN.cpp</code> 常量里（<code>e8&gt;=652</code> 且 9 项任一达标；阈值依次 5400/6200/8000/4000 + 4100/4200/4100/4000/4100），<strong>YAML 不传阈值参数</strong>，改阈值只需改 cpp 的 <code>kScoreThresholds</code>。</li>
+    </ul>
+    <h3>9. 命名与冲突规则</h3>
+    <ul>
+      <li>局部输出：<code>ResultsSieve/(prefix)_(team)_(start).txt</code>；artifact 名 = 同名去掉 <code>.txt</code>；最终合并：<code>ResultsSieve/(team)_(test_id)_final.txt</code>。</li>
+      <li>AtoT 模式下 20 个 prefix 天然不同（A001…T001），所以即使 start 相同也不会冲突；custom 模式请在 matrix 里逐项写不同 prefix，否则校验会拦下重复值。</li>
+      <li>C++ 会在 prefix 后自动加一个空格再拼号码，所以表单/YAML 里的 prefix <strong>不要自带末尾空格</strong>。</li>
+    </ul>
+    <h3>10. 常见问题</h3>
+    <ul>
+      <li><strong>校验失败但有旧文本？</strong> 不会更新 textarea，改完表单再点「生成文本」即可。</li>
+      <li><strong>导出的是 .txt？</strong> 是的，工具按纯文本导出；存进仓库时把后缀改成 .yml 即可，内容不变。</li>
+      <li><strong>换浏览器预设没了？</strong> 预设存在本浏览器 localStorage，跨浏览器/无痕模式不共享；localStorage 不可用时只在当前页有效。</li>
+      <li><strong>queue: max 是什么？</strong> 保留原 workflow 的并发排队字段；表单「保留 queue 字段」勾选框可显式关闭。</li>
+      <li><strong>版本</strong>：适配 FiN.cpp v1.0.0（时间驱动 + 参数化 + 9 项评分输出与达标判断；默认战队 HYWZ；并列名字与总测号量输出）；生成的 YAML 中不含 HTML 标签、Markdown 围栏或额外说明文字。</li>
+    </ul>
+  </div>
+
+</div>
+
+<script>
+"use strict";
+var LS_KEY = 'namerena_yaml_presets_v1';
+var FIELDS = ['wfName','srcFile','exeFile','compileCmd','team','prefixMode','prefixCustom',
+  'startDefault','duration','testId','outDir','localTpl','artifactTpl','finalTpl',
+  'artifactDir','exportName','scoreKeys','ccGroup','ccCancel','ccQueue','timeout','maxParallel','branchPolicy'];
+
+function defaults() {
+  var matrix = [];
+  for (var i = 0; i < 20; i++) matrix.push({ letter: String.fromCharCode(65+i), start: '', prefix: '' });
+  return {
+    wfName: 'DOA name scan time-driven',
+    srcFile: 'FiN.cpp',
+    exeFile: 'ForiOsNature_fast_3',
+    compileCmd: "g++ -O3 -std=c++17 -pthread -Wall -Wextra -Wpedantic '(src)' -o (exe)",
+    team: 'HYWZ',
+    prefixMode: 'AtoT',
+    prefixCustom: '',
+    startDefault: '0',
+    duration: '10800',
+    testId: '001',
+    outDir: 'ResultsSieve',
+    localTpl: '(prefix)_(team)_(start).txt',
+    artifactTpl: '(prefix)_(team)_(start)',
+    finalTpl: 'ResultsSieve/(team)_(test_id)_final.txt',
+    artifactDir: 'doa-artifacts',
+    exportName: 'workflow-generated.txt',
+    scoreKeys: 'SQP,SQD,SPP,SCQD,SCP,SFZ,SWC,SFS,SPJ',
+    ccGroup: 'fts-name-scan',
+    ccCancel: 'false',
+    ccQueue: 'max',
+    ccQueueKeep: true,
+    timeout: '600',
+    maxParallel: '20',
+    branchPolicy: 'default_branch',
+    matrix: matrix
+  };
+}
+
+function builtinPresets() {
+  var a = defaults();
+  var b = defaults();
+  b.prefixMode = 'custom';
+  b.duration = '60';
+  b.prefixCustom = '';
+  for (var i = 0; i < 20; i++) b.matrix[i].prefix = 'CUS001_' + String.fromCharCode(65+i);
+  return { 'builtin:默认 AtoT + HYWZ + 001 + 10800': a,
+           'builtin:自定义 prefix + HYWZ + 001 + 60': b };
+}
+
+var memPresets = null; // localStorage 不可用时的内存降级
+function loadPresets() {
+  if (memPresets) return memPresets;
+  var obj = {};
+  try { obj = JSON.parse(localStorage.getItem(LS_KEY) || '{}') || {}; }
+  catch (e) { obj = {}; }
+  var all = builtinPresets();
+  for (var k in obj) if (Object.prototype.hasOwnProperty.call(obj, k)) all[k] = obj[k];
+  memPresets = all;
+  return all;
+}
+function persistUser() {
+  var all = loadPresets(), userOnly = {};
+  for (var k in all) if (Object.prototype.hasOwnProperty.call(all, k) && k.indexOf('builtin:') !== 0) userOnly[k] = all[k];
+  try { localStorage.setItem(LS_KEY, JSON.stringify(userOnly)); }
+  catch (e) { /* 内存降级，不报错 */ }
+}
+
+function showStatus(msg, isError) {
+  var s = document.getElementById('status');
+  s.textContent = msg;
+  s.className = isError ? 'err' : 'ok';
+  s.style.display = 'block';
+  if (!isError) setTimeout(function(){ s.style.display = 'none'; }, 3000);
+}
+
+function renderMatrixTable() {
+  var tb = document.querySelector('#mtable tbody'), h = '';
+  for (var i = 0; i < 20; i++) {
+    h += '<tr><td>' + (i+1) + '</td>' +
+         '<td><input type="text" id="m_letter_' + i + '" maxlength="1"></td>' +
+         '<td><input type="text" id="m_start_' + i + '"></td>' +
+         '<td><input type="text" id="m_prefix_' + i + '"></td></tr>';
+  }
+  tb.innerHTML = h;
+}
+
+function collectForm() {
+  var o = {};
+  FIELDS.forEach(function(id){ o[id] = document.getElementById(id).value; });
+  o.ccQueueKeep = document.getElementById('ccQueueKeep').checked;
+  o.matrix = [];
+  for (var i = 0; i < 20; i++) {
+    o.matrix.push({
+      letter: document.getElementById('m_letter_' + i).value,
+      start: document.getElementById('m_start_' + i).value,
+      prefix: document.getElementById('m_prefix_' + i).value
+    });
+  }
+  return o;
+}
+
+function applyForm(o) {
+  FIELDS.forEach(function(id){ if (o[id] !== undefined) document.getElementById(id).value = o[id]; });
+  document.getElementById('ccQueueKeep').checked = !!o.ccQueueKeep;
+  var m = o.matrix || defaults().matrix;
+  for (var i = 0; i < 20; i++) {
+    document.getElementById('m_letter_' + i).value = m[i].letter || String.fromCharCode(65+i);
+    document.getElementById('m_start_' + i).value = m[i].start || '';
+    document.getElementById('m_prefix_' + i).value = m[i].prefix || '';
+  }
+}
+
+function refreshPresetSelect(sel) {
+  var all = loadPresets(), s = document.getElementById('presetSel');
+  s.innerHTML = '';
+  Object.keys(all).forEach(function(k){
+    var opt = document.createElement('option');
+    opt.value = k; opt.textContent = k.replace(/^builtin:/, '[内置] ');
+    s.appendChild(opt);
+  });
+  if (sel && all[sel]) s.value = sel;
+}
+
+/* ---------------- 校验 ---------------- */
+function effectivePrefix(c, i) {
+  if (c.matrix[i].prefix !== '') return c.matrix[i].prefix;
+  if (c.prefixMode === 'AtoT') return c.matrix[i].letter + c.testId;
+  return c.prefixCustom;
+}
+function validate(c) {
+  var e = [];
+  if (!/^\d{3}$/.test(c.testId)) e.push('test_id 必须是三位数字（当前: ' + c.testId + '）');
+  if (!/^[1-9]\d*$/.test(c.duration)) e.push('duration 必须是正整数（当前: ' + c.duration + '）');
+  if (!/^\d+$/.test(c.startDefault)) e.push('start_default 必须是非负整数');
+  if (!/^\d+$/.test(c.timeout)) e.push('超时自动适配余量必须是非负整数（秒）');
+  if (/^\d+$/.test(c.duration) && /^\d+$/.test(c.timeout)) {
+    var gnu = Number(c.duration) + Number(c.timeout);
+    var scanStep = Math.floor((gnu + 59) / 60) + 5;
+    if (scanStep + 35 > 360)
+      e.push('duration 与余量之和过大：推算 scan job timeout = ' + (scanStep + 35) + ' 分钟 > 360 硬限');
+  }
+  if (!/^[1-9]\d*$/.test(c.maxParallel)) e.push('max-parallel 必须是正整数');
+  if (!c.team) e.push('team 不能为空');
+  if (!c.srcFile) e.push('源文件名不能为空');
+  if (!c.exeFile) e.push('可执行文件名不能为空');
+  if (!c.outDir) e.push('输出目录不能为空');
+  if (!c.artifactDir) e.push('artifact 下载目录名不能为空');
+  if (!c.exportName) e.push('导出文件名不能为空');
+  if (c.finalTpl.indexOf(c.outDir) === -1) e.push('最终路径模板必须包含输出目录 ' + c.outDir);
+  if (c.compileCmd.indexOf('(src)') === -1 || c.compileCmd.indexOf('(exe)') === -1)
+    e.push('编译命令模板必须包含 (src) 和 (exe) 占位');
+  var skeys = (c.scoreKeys || '').split(',').map(function(x){return x.trim();}).filter(Boolean);
+  if (!skeys.length) e.push('评分 key 列表不能为空');
+  var skseen = {};
+  for (var q = 0; q < skeys.length; q++) {
+    if (!/^[A-Za-z0-9_]+$/.test(skeys[q])) e.push('评分 key 只能含字母/数字/下划线: ' + skeys[q]);
+    if (skseen[skeys[q]]) e.push('评分 key 重复: ' + skeys[q]);
+    skseen[skeys[q]] = true;
+  }
+  for (var i = 0; i < 20; i++) {
+    if (!/^[A-T]$/.test(c.matrix[i].letter)) e.push('第 ' + (i+1) + ' 项 letter 必须是 A-T（当前: ' + c.matrix[i].letter + '）');
+    if (c.matrix[i].start !== '' && !/^\d+$/.test(c.matrix[i].start)) e.push('第 ' + (i+1) + ' 项 start 覆盖必须是非负整数');
+  }
+  var seen = {}, dup = [], empties = [];
+  for (var j = 0; j < 20; j++) {
+    var p = effectivePrefix(c, j);
+    if (!p) { empties.push(j+1); continue; }
+    if (seen[p]) { if (dup.indexOf(p) === -1) dup.push(p); }
+    seen[p] = true;
+  }
+  if (empties.length) e.push('以下 matrix 项 prefix 为空（custom 模式请填 prefix_custom 或逐项覆盖）: ' + empties.join(', '));
+  if (dup.length) e.push('20 个 matrix 项 prefix 重复（会导致 artifact 冲突）: ' + dup.join(', '));
+  return e;
+}
+
+/* ---------------- YAML 生成 ---------------- */
+function G(s) { return '${{ ' + s + ' }}'; }
+function renderTpl(t) {
+  return t.replace(/\(prefix\)/g, G('matrix.prefix'))
+          .replace(/\(team\)/g, G('inputs.team'))
+          .replace(/\(start\)/g, G('matrix.start'))
+          .replace(/\(test_id\)/g, G('inputs.test_id'));
+}
+function generateYaml(c) {
+  var L = [];
+  var localOut = renderTpl(c.localTpl);
+  var artifact = renderTpl(c.artifactTpl);
+  var finalPath = renderTpl(c.finalTpl);
+  var outPath = c.outDir.replace(/\/$/, '') + '/' + localOut;
+  var compile = c.compileCmd.replace(/\(src\)/g, c.srcFile).replace(/\(exe\)/g, c.exeFile);
+  var branch = c.branchPolicy === 'main' ? 'main' : G('github.event.repository.default_branch');
+  var skeys = c.scoreKeys.split(',').map(function(x){return x.trim();}).filter(Boolean);
+  var keysPy = '[' + skeys.map(function(k){return '"' + k + '"';}).join(', ') + ']';
+  var keysRe = skeys.join('|');
+
+  L.push('name: ' + c.wfName);
+  L.push('');
+  L.push('on:');
+  L.push('  workflow_dispatch:');
+  L.push('    inputs:');
+  L.push('      team:');
+  L.push("        description: 'Team name'");
+  L.push('        required: true');
+  L.push("        default: '" + c.team + "'");
+  L.push('      prefix_mode:');
+  L.push("        description: 'AtoT (letter + test_id) or custom'");
+  L.push('        required: true');
+  L.push("        default: '" + c.prefixMode + "'");
+  L.push('        type: choice');
+  L.push('        options: [AtoT, custom]');
+  L.push('      prefix_custom:');
+  L.push("        description: 'Custom prefix used when prefix_mode=custom'");
+  L.push('        required: false');
+  L.push("        default: '" + c.prefixCustom + "'");
+  L.push('      start_default:');
+  L.push("        description: 'Default start number (each matrix item may override)'");
+  L.push('        required: true');
+  L.push("        default: '" + c.startDefault + "'");
+  L.push('      duration:');
+  L.push("        description: 'Scan duration in seconds'");
+  L.push('        required: true');
+  L.push("        default: '" + c.duration + "'");
+  L.push('      test_id:');
+  L.push("        description: 'Test ID, must be 3 digits'");
+  L.push('        required: true');
+  L.push("        default: '" + c.testId + "'");
+  L.push('');
+  L.push('permissions:');
+  L.push('  contents: write');
+  L.push('');
+  L.push('concurrency:');
+  L.push('  group: ' + c.ccGroup);
+  L.push('  cancel-in-progress: ' + c.ccCancel);
+  if (c.ccQueueKeep) L.push('  queue: ' + c.ccQueue);
+  L.push('');
+  L.push('jobs:');
+  L.push('  prep:');
+  L.push('    runs-on: ubuntu-latest');
+  L.push('    timeout-minutes: 5');
+  L.push('    outputs:');
+  L.push('      gnu_seconds: ' + G('steps.calc.outputs.gnu_seconds'));
+  L.push('      scan_step_min: ' + G('steps.calc.outputs.scan_step_min'));
+  L.push('      scan_job_min: ' + G('steps.calc.outputs.scan_job_min'));
+  L.push('    steps:');
+  L.push('      - name: Compute timeouts from duration');
+  L.push('        id: calc');
+  L.push('        run: |');
+  L.push('          D=' + G('inputs.duration'));
+  L.push('          gnu=$((D + ' + c.timeout + '))');
+  L.push('          scan_step=$(( (gnu + 59) / 60 + 5 ))');
+  L.push('          scan_job=$(( scan_step + 35 ))');
+  L.push('          if [ "$scan_job" -gt 360 ]; then');
+  L.push('            echo "duration too large: scan job timeout $scan_job > 360 minutes" >&2');
+  L.push('            exit 1');
+  L.push('          fi');
+  L.push('          echo "gnu_seconds=$gnu" >> "$GITHUB_OUTPUT"');
+  L.push('          echo "scan_step_min=$scan_step" >> "$GITHUB_OUTPUT"');
+  L.push('          echo "scan_job_min=$scan_job" >> "$GITHUB_OUTPUT"');
+  L.push('');
+  L.push('  scan:');
+  L.push('    needs: prep');
+  L.push('    runs-on: ubuntu-latest');
+  L.push('    timeout-minutes: ' + G('fromJSON(needs.prep.outputs.scan_job_min)'));
+  L.push('    strategy:');
+  L.push('      fail-fast: false');
+  L.push('      max-parallel: ' + c.maxParallel);
+  L.push('      # T 表示 trillion 的语义仅作注释；prefix 本身仍是字符串，例如 T001');
+  L.push('      matrix:');
+  L.push('        include:');
+  for (var i = 0; i < 20; i++) {
+    var m = c.matrix[i];
+    var start = m.start !== '' ? m.start : G('inputs.start_default');
+    var prefix;
+    if (m.prefix !== '') prefix = "'" + m.prefix + "'";
+    else if (c.prefixMode === 'AtoT')
+      prefix = '"' + "${{ inputs.prefix_mode == 'AtoT' && format('{0}{1}', '" + m.letter + "', inputs.test_id) || inputs.prefix_custom }}" + '"';
+    else prefix = G('inputs.prefix_custom');
+    L.push('          - id: ' + (i+1));
+    L.push('            letter: ' + m.letter);
+    L.push('            start: ' + start);
+    L.push('            prefix: ' + prefix);
+  }
+  L.push('    steps:');
+  L.push('      - uses: actions/checkout@v4');
+  L.push('        timeout-minutes: 5');
+  L.push('      - name: Build scanner');
+  L.push('        timeout-minutes: 10');
+  L.push('        run: ' + compile);
+  L.push('      - name: Scan assigned range');
+  L.push('        timeout-minutes: ' + G('fromJSON(needs.prep.outputs.scan_step_min)'));
+  L.push('        run: |');
+  L.push('          mkdir -p ' + c.outDir);
+  L.push("          timeout " + G('needs.prep.outputs.gnu_seconds') + "s ./" + c.exeFile + " --start '" + G('matrix.start') + "' --duration '" +
+         G('inputs.duration') + "' --team '" + G('inputs.team') + "' --prefix '" +
+         G('matrix.prefix') + "' --out \"" + outPath + "\"");
+  L.push('      - uses: actions/upload-artifact@v4');
+  L.push('        timeout-minutes: 10');
+  L.push('        with:');
+  L.push('          name: ' + artifact);
+  L.push('          path: ' + outPath);
+  L.push('          if-no-files-found: error');
+  L.push('');
+  L.push('  publish:');
+  L.push('    needs: scan');
+  L.push('    runs-on: ubuntu-latest');
+  L.push('    timeout-minutes: 20');
+  L.push('    steps:');
+  L.push('      - uses: actions/checkout@v4');
+  L.push('        timeout-minutes: 5');
+  L.push('        with:');
+  L.push('          fetch-depth: 0');
+  L.push('      - uses: actions/download-artifact@v4');
+  L.push('        timeout-minutes: 10');
+  L.push('        with:');
+  L.push("          pattern: '*_" + G('inputs.team') + "_*'");
+  L.push('          path: ' + c.artifactDir);
+  L.push('      - name: Combine pure names');
+  L.push('        timeout-minutes: 10');
+  L.push('        run: |');
+  L.push("          python3 - <<'PY'");
+  L.push('          import re');
+  L.push('          from pathlib import Path');
+  L.push('');
+  L.push('          keys = ' + keysPy);
+  L.push('          score_max = {k: None for k in keys}');
+  L.push('          score_names = {k: set() for k in keys}');
+  L.push('          e8_max = None');
+  L.push('          e8_names = set()');
+  L.push('          names = set()');
+  L.push('          speeds = []');
+  L.push('          duration = int("' + G('inputs.duration') + '")');
+  L.push('');
+  L.push('          for result in sorted(Path("' + c.artifactDir + '").rglob("*.txt")):');
+  L.push('              current = None');
+  L.push('              for line in result.read_text(encoding="utf-8").splitlines():');
+  L.push('                  line = line.rstrip("\\r\\n")');
+  L.push('                  if not line:');
+  L.push('                      continue');
+  L.push('                  if line.startswith("SPEED="):');
+  L.push('                      speeds.append(float(line[len("SPEED="):]))');
+  L.push('                      current = None');
+  L.push('                      continue');
+  L.push('                  if line.startswith("E8_MAX="):');
+  L.push('                      value = float(line[len("E8_MAX="):])');
+  L.push('                      if e8_max is None or value > e8_max:');
+  L.push('                          e8_max = value');
+  L.push('                          e8_names = set()');
+  L.push('                      current = "E8" if value == e8_max else None');
+  L.push('                      continue');
+  L.push('                  match = re.match(r"^SCORE_MAX\\[(' + keysRe + ')\\]=(.+)$", line)');
+  L.push('                  if match:');
+  L.push('                      key = match.group(1)');
+  L.push('                      value = float(match.group(2))');
+  L.push('                      if score_max[key] is None or value > score_max[key]:');
+  L.push('                          score_max[key] = value');
+  L.push('                          score_names[key] = set()');
+  L.push('                      current = key if value == score_max[key] else None');
+  L.push('                      continue');
+  L.push('                  if line.startswith("    Name="):');
+  L.push('                      name = line[len("    Name="):]');
+  L.push('                      if current == "E8":');
+  L.push('                          e8_names.add(name)');
+  L.push('                      elif current is not None:');
+  L.push('                          score_names[current].add(name)');
+  L.push('                      continue');
+  L.push('                  names.add(line)');
+  L.push('');
+  L.push('          total_est = sum(speeds) * duration / 1e12');
+  L.push('');
+  L.push('          out_dir = Path("' + c.outDir + '")');
+  L.push('          out_dir.mkdir(parents=True, exist_ok=True)');
+  L.push('          final_path = Path("' + finalPath + '")');
+  L.push('          with final_path.open("w", encoding="utf-8") as merged:');
+  L.push('              merged.write(f"TOTAL_EST={total_est:.4f}T\\n")');
+  L.push('              if e8_max is not None:');
+  L.push('                  merged.write(f"E8_MAX={e8_max:.2f}\\n")');
+  L.push('                  for name in sorted(e8_names):');
+  L.push('                      merged.write(f"    Name={name}\\n")');
+  L.push('              for key in keys:');
+  L.push('                  value = score_max[key] if score_max[key] is not None else 0.0');
+  L.push('                  merged.write(f"SCORE_MAX[{key}]={value:.2f}\\n")');
+  L.push('                  for name in sorted(score_names[key]):');
+  L.push('                      merged.write(f"    Name={name}\\n")');
+  L.push('              for name in sorted(names):');
+  L.push('                  merged.write(name + "\\n")');
+  L.push('          print(f"Saved {final_path} with {len(names)} unique names, TOTAL_EST={total_est:.4f}T")');
+  L.push('          PY');
+  L.push('      - name: Publish results to repository');
+  L.push('        timeout-minutes: 15');
+  L.push('        run: |');
+  L.push('          git config user.name "github-actions[bot]"');
+  L.push('          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"');
+  L.push('          mkdir -p ' + c.outDir);
+  L.push('          git add "' + finalPath + '"');
+  L.push('          if git diff --cached --quiet; then');
+  L.push('            echo "Result file is unchanged."');
+  L.push('          else');
+  L.push('            git commit -m "Add time-driven scan results"');
+  L.push('            for attempt in 1 2 3; do');
+  L.push('              git fetch origin ' + branch);
+  L.push('              if ! git rebase -X theirs origin/' + branch + '; then');
+  L.push('                echo "Could not rebase the results commit onto origin/' + branch + '."');
+  L.push('                exit 1');
+  L.push('              fi');
+  L.push('              if git push origin HEAD:' + branch + '; then');
+  L.push('                exit 0');
+  L.push('              fi');
+  L.push('              echo "Push attempt ${attempt} failed; retrying with the latest origin/' + branch + '."');
+  L.push('            done');
+  L.push('            echo "Could not publish results after 3 attempts."');
+  L.push('            exit 1');
+  L.push('          fi');
+  return L.join('\n') + '\n';
+}
+
+function doGenerate() {
+  var c = collectForm();
+  var errs = validate(c);
+  if (errs.length) { showStatus('校验失败：\n' + errs.join('\n'), true); return; }
+  document.getElementById('out').value = generateYaml(c);
+  showStatus('已生成 YAML 文本');
+}
+
+/* ---------------- 复制 / 导出 / 清除 / 预设 ---------------- */
+function copyText() {
+  var ta = document.getElementById('out'), text = ta.value;
+  if (!text) { showStatus('textarea 为空，无可复制内容', true); return; }
+  function fallback() {
+    ta.focus(); ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    showStatus(ok ? '已复制' : '复制失败，请手动选择文本复制', !ok);
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function(){ showStatus('已复制'); }, fallback);
+  } else fallback();
+}
+
+function exportTxt() {
+  var text = document.getElementById('out').value;
+  if (!text) { showStatus('textarea 为空，无内容可导出', true); return; }
+  var name = document.getElementById('exportName').value || 'workflow-generated.txt';
+  var blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 1000);
+  showStatus('已导出');
+}
+
+function clearOutput() { document.getElementById('out').value = ''; showStatus('已清除'); }
+function resetForm() { applyForm(defaults()); refreshPresetSelect(); showStatus('已恢复默认表单'); }
+
+function applyPreset() {
+  var k = document.getElementById('presetSel').value;
+  var all = loadPresets();
+  if (!k || !all[k]) { showStatus('请先选择一个预设', true); return; }
+  applyForm(all[k]);
+  var errs = validate(collectForm());
+  if (errs.length) { showStatus('预设已填充，但校验未通过：\n' + errs.join('\n'), true); return; }
+  document.getElementById('out').value = generateYaml(collectForm());
+  showStatus('预设已应用');
+}
+
+function savePreset() {
+  var name = window.prompt('输入预设名称：', '我的预设');
+  if (!name) return;
+  var all = loadPresets();
+  all[name] = collectForm();          // 只保存完整表单参数，不含生成文本
+  persistUser();
+  refreshPresetSelect(name);
+  showStatus('预设已保存');
+}
+
+function deletePreset() {
+  var k = document.getElementById('presetSel').value;
+  if (!k) { showStatus('请先选择一个预设', true); return; }
+  if (k.indexOf('builtin:') === 0) { showStatus('内置预设不可删除', true); return; }
+  var all = loadPresets();
+  delete all[k];
+  persistUser();
+  refreshPresetSelect();
+  showStatus('已删除预设');
+}
+
+/* ---------------- 初始化 ---------------- */
+renderMatrixTable();
+applyForm(defaults());
+refreshPresetSelect();
+</script>
+</body>
+</html>
