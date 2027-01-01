@@ -3,7 +3,20 @@
 let modulePromise;
 let scorer = null;
 let stopRequested = false;
-const progressBatchSize = 4096;
+// W6: 与主线程 chunkSize(16384) 对齐 → 每个 job 恰好 1 次 progress + 1 次让出，
+// postMessage 次数降为原来的 1/4；停止响应粒度为一个 chunk（约十几毫秒），断点语义不变。
+const progressBatchSize = 16384;
+
+// W1: 无钳制的事件循环让出点。浏览器对嵌套 setTimeout(0) 有 4ms 钳制，
+// 每批让出会让评分循环白等；MessageChannel 自唤醒同为宏任务、能让 onmessage 处理 stop 消息，
+// 但没有钳制，且保留「批边界响应停止」的原语义。
+const yieldChannel = new MessageChannel();
+function yieldToEventLoop() {
+  return new Promise(resolve => {
+    yieldChannel.port1.onmessage = () => resolve();
+    yieldChannel.port2.postMessage(0);
+  });
+}
 
 async function loadScorer() {
   if (!modulePromise) {
@@ -47,6 +60,13 @@ async function initialize(config) {
     throw new Error("原生评分核心初始化失败。");
   module.HEAP32.set(config.thresholds, thresholdsPointer >> 2);
 
+  // W2: 把循环内不变的量预计算一次（偏移表、HEAP32 索引基址、启用族升序列表）
+  const offsets = Array.from({length: config.length},
+                             (_, pos) => namePointer + variableStart + pos * width);
+  const activeFamilies = [];
+  for (let family = 0; family < 5; family += 1) {
+    if ((config.familyMask & (1 << family)) !== 0) activeFamilies.push(family);
+  }
   scorer = {
     module,
     config,
@@ -58,7 +78,10 @@ async function initialize(config) {
     teamPointer,
     namePointer,
     thresholdsPointer,
-    scoresPointer
+    scoresPointer,
+    offsets,
+    scoreBase: scoresPointer >> 2,
+    activeFamilies
   };
   self.postMessage({type: "ready"});
 }
@@ -82,10 +105,17 @@ function incrementDigits(digits, base) {
 
 async function executeJob(job) {
   const state = scorer;
-  const {module, config, chars, charBytes, width} = state;
+  const {module, config, chars, charBytes} = state;
+  // W2: 热路径局部变量缓存，避免每个候选重新取对象属性/导出
+  const HEAPU8 = module.HEAPU8;
+  const HEAP32 = module.HEAP32;
+  const pbbScore = module._pbb_score;
+  const {namePointer, nameLength, offsets, scoreBase, activeFamilies,
+         thresholdsPointer, scoresPointer} = state;
+  const familyMask = config.familyMask;
+  const thresholds = config.thresholds;
   const jobStart = BigInt(job.start);
   const end = BigInt(job.end);
-  const variablePointer = state.namePointer + state.variableStart;
   const jobLength = Number(end - jobStart);
   if (!Number.isSafeInteger(jobLength) || jobLength < 1)
     throw new Error("Worker 收到无效的候选范围。");
@@ -112,29 +142,26 @@ async function executeJob(job) {
   };
 
   while (processed < jobLength && !stopRequested) {
-    for (let pos = 0; pos < digits.length; pos += 1) {
-      const bytes = charBytes[digits[pos]];
-      const offset = variablePointer + pos * width;
-      for (let byte = 0; byte < width; byte += 1)
-        module.HEAPU8[offset + byte] = bytes[byte];
-    }
+    // W2: 整段字节一次写入（width 已在 initialize 校验为全字符集一致）
+    for (let pos = 0; pos < digits.length; pos += 1)
+      HEAPU8.set(charBytes[digits[pos]], offsets[pos]);
 
-    const outcome = module._pbb_score(
-      state.namePointer,
-      state.nameLength,
-      config.familyMask,
-      state.thresholdsPointer,
-      state.scoresPointer
+    const outcome = pbbScore(
+      namePointer,
+      nameLength,
+      familyMask,
+      thresholdsPointer,
+      scoresPointer
     );
     if (outcome < 0) throw new Error("原生评分核心拒绝候选名字。");
 
     const matched = (outcome & 2) !== 0;
     const values = matched ? [] : null;
-    for (let family = 0; family < 5; family += 1) {
-      if ((config.familyMask & (1 << family)) === 0) continue;
-      const score = module.HEAP32[(state.scoresPointer >> 2) + family];
+    for (let i = 0; i < activeFamilies.length; i += 1) {
+      const family = activeFamilies[i];
+      const score = HEAP32[scoreBase + family];
       if (matched) values.push(score);
-      if ((outcome & 1) !== 0 && score >= config.thresholds[family])
+      if ((outcome & 1) !== 0 && score >= thresholds[family])
         batchCounts[family] += 1;
     }
 
@@ -151,7 +178,7 @@ async function executeJob(job) {
 
     if (batchProcessed >= progressBatchSize) {
       postProgress();
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await yieldToEventLoop();
     }
   }
 
