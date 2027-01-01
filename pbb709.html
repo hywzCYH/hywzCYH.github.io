@@ -105,8 +105,9 @@
             <option value="2">2</option>
             <option value="4" selected>4</option>
             <option value="6">6</option>
+            <option value="8">8</option>
           </select>
-          <span class="hint">首次按设备处理器数量推荐并发数（最多 6）；设备发热或页面变卡时请调低。</span>
+          <span class="hint">首次按设备处理器数量推荐并发数（最多 8）；设备发热或页面变卡时请调低。</span>
         </label>
       </div>
       <p class="hint">变量部分按字符集顺序展开，最后一位最先变化。停止后再点“继续跑号”会从断点接着测；修改参数后会开始新任务。单个名字（含前后缀）最多 252 个 UTF-8 字节。</p>
@@ -183,10 +184,10 @@
   let timer = null;
   const logicalProcessors = Number(navigator.hardwareConcurrency);
   const recommendedWorkers = Number.isSafeInteger(logicalProcessors) && logicalProcessors > 0
-    ? Math.min(6, logicalProcessors)
+    ? Math.min(8, logicalProcessors)
     : 4;
   form.elements.workers.value = String(
-    [1, 2, 4, 6].find(count => count >= recommendedWorkers) || 6
+    [1, 2, 4, 6, 8].find(count => count >= recommendedWorkers) || 8
   );
 
   function displayElapsed(task) {
@@ -223,6 +224,14 @@
     task.speedProcessed = task.processed;
   }
 
+  // W5: DOM 写入节流到 250ms 定时器；命中行仍用数组 join，但不再每个 progress 重绘
+  function flushOutput(task) {
+    if (!task.outputDirty) return;
+    task.outputDirty = false;
+    output.textContent = task.visibleResults.join("\n") +
+      (task.truncated ? "\n\n[提示] 结果超过 100,000 条，TXT 仅保存已暂存的前 100,000 条。" : "");
+  }
+
   function addMatches(task, rows) {
     for (const row of rows) {
       task.matches += 1;
@@ -231,8 +240,7 @@
       task.visibleResults.push(row);
       if (task.visibleResults.length > 120) task.visibleResults.shift();
     }
-    output.textContent = task.visibleResults.join("\n") +
-      (task.truncated ? "\n\n[提示] 结果超过 100,000 条，TXT 仅保存已暂存的前 100,000 条。" : "");
+    task.outputDirty = true;
     downloadButton.disabled = task.savedResults.length === 0;
   }
 
@@ -253,6 +261,7 @@
     timer = setInterval(() => {
       if (currentTask !== task) return;
       updateSpeed(task);
+      flushOutput(task);
       renderTask(task);
     }, 250);
   }
@@ -268,6 +277,7 @@
       clearInterval(timer);
       timer = null;
     }
+    flushOutput(task);
     renderTask(task);
   }
 
@@ -305,8 +315,8 @@
       throw new Error("起始序号与候选数量超出字符集可表示范围。");
 
     const workers = Number(form.elements.workers.value);
-    if (![1, 2, 4, 6].includes(workers))
-      throw new Error("Worker 数必须是 1、2、4 或 6。");
+    if (![1, 2, 4, 6, 8].includes(workers))
+      throw new Error("Worker 数必须是 1、2、4、6 或 8。");
 
     const thresholds = [];
     let familyMask = 0;
@@ -409,8 +419,7 @@
       for (let family = 0; family < 5; family += 1)
         task.familyCounts[family] += BigInt(message.counts[family]);
       addMatches(task, message.matches);
-      updateSpeed(task);
-      renderTask(task);
+      updateSpeed(task);   // W5: DOM 渲染统一交给 250ms 定时器，避免每批多处 DOM 写
       return;
     }
     if (message.type === "error") {
@@ -479,6 +488,7 @@
       savedResults: [],
       visibleResults: [],
       truncated: false,
+      outputDirty: false,
       elapsedSeconds: 0,
       startedAt: 0,
       speedAt: 0,
