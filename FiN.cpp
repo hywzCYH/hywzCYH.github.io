@@ -1,4 +1,7 @@
 // FiN.cpp  —  版本 1.0.0
+// 输出风格 v2：E8_MAX 与 9 个 SCORE_MAX 均由「值行 + 4 空格缩进的 Name= 行」组成，
+//   并列最高值的所有名字全部列出；末尾 SPEED= 行供 publish 估算总测号量；
+//   达标纯名字行仍不带任何 Name= 提示符或系数。默认战队 HYWZ。
 // 基于 ForiOsNature_fast_3(1).cpp（fast 版第三轮加速版的时间驱动/参数化改造）继续扩展：
 //   1) 按时间跑（steady_clock 截止）、战队/前缀运行时化、全局 E8 与评分最大值输出；
 //   2) 本版新增 SPnew-2（HtmlTools 评分页 SCoption=4）的 5 项评分：
@@ -17,6 +20,14 @@
 // v1.0.0 性能修订：统计归并改为每线程无锁 LocalStats + 线程结束一次 merge，
 //   消除逐号码 mutex 争用；归并语义（E8 更高清空并列/相等追加、各评分取最大、名字集合）
 //   与逐号加锁版完全一致，固定区间 202 万/1000 万号逐行 diff 通过。
+// v1.0.0 性能修订 2（KSA 与热点路径）：
+//   a) 10 个模型系数按特征项转置为 coefByTerm[1124][10]，门控通过分支由 10 次独立
+//      点积循环合并为单次遍历 + 多累加器；每通道的 i=0..1123 加法序列不变，逐位等价。
+//   b) ksaMulti 的 lane 维改为模板递归展开（KsaLane），st 用 uint8_t 自然回绕，
+//      让 st/地址成为编译期常量与独立寄存器，强化多链交错掩盖访存延迟的效果。
+//   c) properties() 的 10 元素 std::sort 改为全寄存器插入排序网络（45 比较，已校验），
+//      消除每候选的迭代器/函数调用开销；lo[3..6] 之和与原版逐位一致。
+//   以上均不改变 KSA 交换序列、抽取规则、特征构造、模型系数、取整与阈值口径。
 //
 // 编译: g++ -O3 -std=c++17 -pthread -Wall -Wextra -Wpedantic 'FiN.cpp' -o ForiOsNature_fast_3
 // 可调: -DF3_LANES=6..8  -DF3_VAL_T=8|16|32
@@ -104,6 +115,9 @@ struct Models {
     std::array<Model, 4> scores{};       // 原有 4 评分族：qp0 / qd0 / pp0 / cqd0
     Model cqd3{};                        // SCQD 补充
     std::array<Model, 5> newScores{};    // SPnew-2：cp0 / fp0 / wc0 / fs0 / pj0
+    // 同一特征项 i 的 10 个模型系数连续存放：coefByTerm[i][s]
+    // 通道 0..3 = 原 4 族、4..8 = 新 5 族、9 = cqd3。只改布局，不改系数值、不改累加顺序。
+    std::array<std::array<double, 10>, kModelSize> coefByTerm{};
 };
 
 struct Candidate {
@@ -198,14 +212,24 @@ struct Name {
 
     std::array<int, 8> properties() const {
         std::array<int, 8> result{};
-        auto lowest = std::array<int, 10>{};
-        std::copy_n(nameBase, lowest.size(), lowest.begin());
-        std::sort(lowest.begin(), lowest.end());
+        // 10 元素插入排序网络（全寄存器、无 std::sort 迭代器/函数调用开销）；结果对 10 个数完全有序
+        int lo[10];
+        for (int i = 0; i < 10; ++i) lo[i] = static_cast<int>(nameBase[i]);
+        auto cmpswap = [](int& a, int& b) { if (a > b) { const int t = a; a = b; b = t; } };
+        cmpswap(lo[0],lo[1]); cmpswap(lo[1],lo[2]); cmpswap(lo[0],lo[1]); cmpswap(lo[2],lo[3]); cmpswap(lo[1],lo[2]); 
+        cmpswap(lo[0],lo[1]); cmpswap(lo[3],lo[4]); cmpswap(lo[2],lo[3]); cmpswap(lo[1],lo[2]); cmpswap(lo[0],lo[1]); 
+        cmpswap(lo[4],lo[5]); cmpswap(lo[3],lo[4]); cmpswap(lo[2],lo[3]); cmpswap(lo[1],lo[2]); cmpswap(lo[0],lo[1]); 
+        cmpswap(lo[5],lo[6]); cmpswap(lo[4],lo[5]); cmpswap(lo[3],lo[4]); cmpswap(lo[2],lo[3]); cmpswap(lo[1],lo[2]); 
+        cmpswap(lo[0],lo[1]); cmpswap(lo[6],lo[7]); cmpswap(lo[5],lo[6]); cmpswap(lo[4],lo[5]); cmpswap(lo[3],lo[4]); 
+        cmpswap(lo[2],lo[3]); cmpswap(lo[1],lo[2]); cmpswap(lo[0],lo[1]); cmpswap(lo[7],lo[8]); cmpswap(lo[6],lo[7]); 
+        cmpswap(lo[5],lo[6]); cmpswap(lo[4],lo[5]); cmpswap(lo[3],lo[4]); cmpswap(lo[2],lo[3]); cmpswap(lo[1],lo[2]); 
+        cmpswap(lo[0],lo[1]); cmpswap(lo[8],lo[9]); cmpswap(lo[7],lo[8]); cmpswap(lo[6],lo[7]); cmpswap(lo[5],lo[6]); 
+        cmpswap(lo[4],lo[5]); cmpswap(lo[3],lo[4]); cmpswap(lo[2],lo[3]); cmpswap(lo[1],lo[2]); cmpswap(lo[0],lo[1]); 
         int property = 0;
         for (int i = 10; i < 31; i += 3) {
             result[property++] = median3(nameBase[i], nameBase[i + 1], nameBase[i + 2]);
         }
-        result[property] = 154 + lowest[3] + lowest[4] + lowest[5] + lowest[6];
+        result[property] = 154 + lo[3] + lo[4] + lo[5] + lo[6];
         return result;
     }
 
@@ -267,20 +291,24 @@ inline void ksaOne(Name& n) {
     }
 }
 
+template <int L, int I>
+struct KsaLane {
+    static inline void step(Name (&ns)[L], uint8_t* st, int i) {
+        ValT* v = ns[I].value;
+        const uint8_t s = static_cast<uint8_t>(st[I] + ns[I].kb[i] + v[i]);
+        const ValT t = v[s]; v[s] = v[i]; v[i] = t;
+        st[I] = s;
+        KsaLane<L, I + 1>::step(ns, st, i);
+    }
+};
+template <int L> struct KsaLane<L, L> {
+    static inline void step(Name (&)[L], uint8_t*, int) {}
+};
 template <int L>
 inline void ksaMulti(Name (&ns)[L]) {
-    int st[L];
-    for (int l = 0; l < L; ++l) st[l] = 0;
     for (int round = 0; round < 2; ++round) {
-        for (int l = 0; l < L; ++l) st[l] = 0;
-        for (int i = 0; i < kPermutationSize; ++i) {
-            for (int l = 0; l < L; ++l) {
-                ValT* v = ns[l].value;
-                int s = (st[l] + static_cast<int>(ns[l].kb[i]) + static_cast<int>(v[i])) & 0xFF;
-                const ValT t = v[s]; v[s] = v[i]; v[i] = t;
-                st[l] = s;
-            }
-        }
+        uint8_t st[L] = {};
+        for (int i = 0; i < kPermutationSize; ++i) KsaLane<L, 0>::step(ns, st, i);
     }
 }
 
@@ -327,6 +355,11 @@ Models loadModels() {
     for (size_t i = 0; i < kNewModelFiles.size(); ++i) {
         const auto values = loadModel(kNewModelFiles[i]);
         std::copy(values.begin(), values.end(), models.newScores[i].begin());
+    }
+    for (size_t k = 0; k < kModelSize; ++k) {
+        for (size_t s = 0; s < 4; ++s) models.coefByTerm[k][s] = models.scores[s][k];
+        for (size_t s = 0; s < 5; ++s) models.coefByTerm[k][4 + s] = models.newScores[s][k];
+        models.coefByTerm[k][9] = models.cqd3[k];
     }
     return models;
 }
@@ -446,50 +479,40 @@ Candidate evaluateLoaded(Name& name, Name& shadow, const char* fb, const Models&
     const Model terms = buildTerms(x);
     const Model termsNew = buildTerms(xn);
 
-    std::array<double, 4> rawScores{};
-    for (size_t s = 0; s < rawScores.size(); ++s) {
-        for (size_t i = 0; i < terms.size(); ++i) {
-            rawScores[s] += models.scores[s][i] * terms[i];
-        }
+    // 单次遍历特征项，交错推进 10 个累加器。
+    // 每个通道的加法序列仍是 i=0..1123 严格递增，与逐模型点积逐位一致；
+    // 未触发的新评分通道不累加（保持「未触发记 0」口径）。
+    const bool needCqd3 = x[32] >= 30.0;
+    const bool trigSCP = xn[29] > 24.0;
+    const bool trigSFZSWC = xn[29] < 36.0;
+    const bool trigSFS = xn[31] * 2.0 + xn[32] + 0.01 * xn[31] * xn[19] +
+                         0.01 * xn[31] * xn[36] >= 50.0;
+    std::array<double, 10> acc{};
+    for (size_t i = 0; i < kModelSize; ++i) {
+        const double t = terms[i];
+        const double tn = termsNew[i];
+        const auto& c = models.coefByTerm[i];
+        acc[0] += c[0] * t;
+        acc[1] += c[1] * t;
+        acc[2] += c[2] * t;
+        acc[3] += c[3] * t;
+        if (needCqd3) acc[9] += c[9] * t;
+        if (trigSCP) acc[4] += c[4] * tn;
+        if (trigSFZSWC) { acc[5] += c[5] * tn; acc[6] += c[6] * tn; }
+        if (trigSFS) acc[7] += c[7] * tn;
+        acc[8] += c[8] * tn;
     }
 
-    double cqd3 = 0.0;
-    if (x[32] >= 30.0) {
-        size_t coefficient = 0;
-        cqd3 = models.cqd3[coefficient++];
-        for (const double feature : x) cqd3 += models.cqd3[coefficient++] * feature;
-        for (int i = 0; i < kFeatureCount; ++i) {
-            for (int j = i; j < kFeatureCount; ++j) {
-                if ((i == 26 && (j == 37 || j == 45)) ||
-                    (i == 42 && j == 44) || (i == 44 && j == 44)) continue;
-                cqd3 += models.cqd3[coefficient++] * (x[i] * x[j]);
-            }
-        }
-        if (coefficient != kModelSize) throw std::runtime_error("SCQD 模型特征数量与网页算法不一致");
-    }
-
-    const double cqd = std::max(cqd3, rawScores[3]) * 100.0;
-    candidate.scores[0] = jsRoundToInt32(rawScores[0]);
-    candidate.scores[1] = jsRoundToInt32(rawScores[1]);
-    candidate.scores[2] = jsRoundToInt32(rawScores[2]);
+    const double cqd = std::max(needCqd3 ? acc[9] : 0.0, acc[3]) * 100.0;
+    candidate.scores[0] = jsRoundToInt32(acc[0]);
+    candidate.scores[1] = jsRoundToInt32(acc[1]);
+    candidate.scores[2] = jsRoundToInt32(acc[2]);
     candidate.scores[3] = jsRoundToInt32(cqd);
-
-    // ---- SPnew-2 五项评分（触发条件与 main.js 的 soption==4 一致）----
-    // SCP: xn[29]>24；SFZ/SWC: xn[29]<36；
-    // SFS: 2*xn[31]+xn[32]+0.01*xn[31]*xn[19]+0.01*xn[31]*xn[36]>=50；SPJ: 无条件
-    const auto dot = [&termsNew](const Model& m) {
-        double v = 0.0;
-        for (size_t i = 0; i < m.size(); ++i) v += m[i] * termsNew[i];
-        return v;
-    };
-    if (xn[29] > 24.0) candidate.scores[4] = jsRoundToInt32(dot(models.newScores[0]));
-    if (xn[29] < 36.0) {
-        candidate.scores[5] = jsRoundToInt32(dot(models.newScores[1]));
-        candidate.scores[6] = jsRoundToInt32(dot(models.newScores[2]));
-    }
-    if (xn[31] * 2.0 + xn[32] + 0.01 * xn[31] * xn[19] + 0.01 * xn[31] * xn[36] >= 50.0)
-        candidate.scores[7] = jsRoundToInt32(dot(models.newScores[3]));
-    candidate.scores[8] = jsRoundToInt32(dot(models.newScores[4]));
+    candidate.scores[4] = trigSCP ? jsRoundToInt32(acc[4]) : 0;
+    candidate.scores[5] = trigSFZSWC ? jsRoundToInt32(acc[5]) : 0;
+    candidate.scores[6] = trigSFZSWC ? jsRoundToInt32(acc[6]) : 0;
+    candidate.scores[7] = trigSFS ? jsRoundToInt32(acc[7]) : 0;
+    candidate.scores[8] = jsRoundToInt32(acc[8]);
     return candidate;
 }
 
@@ -507,7 +530,7 @@ long long parseInteger(const std::string_view text, const std::string_view optio
 struct Options {
     long long start = 0;
     long long duration = 3600;
-    std::string team{"limit3220"};
+    std::string team{"HYWZ"};
     std::string prefix;
     std::string output;
 };
@@ -558,9 +581,10 @@ struct LocalStats {
     double maxE8 = -std::numeric_limits<double>::infinity();
     std::vector<std::string> e8Names;
     std::array<int, 9> maxScores{};
+    std::array<std::vector<std::string>, 9> scoreNames;  // 各 key 达到最高分的并列名字
     std::vector<std::string> qualifiedNames;
     long long hits = 0;
-    LocalStats() { maxScores.fill(std::numeric_limits<int>::min()); }
+    LocalStats() { maxScores.fill(0); }
 };
 
 struct GlobalStats {
@@ -568,9 +592,10 @@ struct GlobalStats {
     double maxE8 = -std::numeric_limits<double>::infinity();
     std::vector<std::string> e8Names;
     std::array<int, 9> maxScores{};
+    std::array<std::vector<std::string>, 9> scoreNames;
     std::vector<std::string> qualifiedNames;
     long long totalHits = 0;
-    GlobalStats() { maxScores.fill(std::numeric_limits<int>::min()); }
+    GlobalStats() { maxScores.fill(0); }
 
     // 归并语义与逐号码加锁版完全一致：更高 E8 清空并列名单，相等追加；各评分取最大
     void merge(LocalStats&& local) {
@@ -585,7 +610,14 @@ struct GlobalStats {
                            std::make_move_iterator(local.e8Names.end()));
         }
         for (int s = 0; s < 9; ++s) {
-            if (local.maxScores[s] > maxScores[s]) maxScores[s] = local.maxScores[s];
+            if (local.maxScores[s] > maxScores[s]) {
+                maxScores[s] = local.maxScores[s];
+                scoreNames[s] = std::move(local.scoreNames[s]);
+            } else if (local.maxScores[s] == maxScores[s] && local.maxScores[s] > 0) {
+                scoreNames[s].insert(scoreNames[s].end(),
+                                     std::make_move_iterator(local.scoreNames[s].begin()),
+                                     std::make_move_iterator(local.scoreNames[s].end()));
+            }
         }
         if (!local.qualifiedNames.empty()) {
             qualifiedNames.insert(qualifiedNames.end(),
@@ -606,6 +638,7 @@ void run(const Options& options) {
     std::atomic<long long> processed{0};
     std::atomic<long long> hitsDone{0};   // 仅供进度日志（达标时才 fetch_add）
     std::atomic<long long> nextReport{5000000};
+    std::atomic<long long> lastSpeed{0};   // 最后一条进度日志的速度（个/秒）
     std::atomic<bool> failed{false};
     std::mutex logMutex;
     std::mutex errorMutex;
@@ -659,18 +692,26 @@ void run(const Options& options) {
                     for (int l = 0; l < lane; ++l) {
                         grp[l].finishLoad();
                         const Candidate result = evaluateLoaded(grp[l], shadow, bufs[l], models);
+                        // 名字串只在真正需要记录时才构造（避免每候选一次 string 分配）
+                        auto makeName = [&]() {
+                            return std::string(bufs[l], grp[l].len) + "@" + options.team;
+                        };
                         if (result.e8 > local.maxE8) {
                             local.maxE8 = result.e8;
                             local.e8Names.clear();
-                            local.e8Names.push_back(std::string(bufs[l], grp[l].len) +
-                                                    "@" + options.team);
+                            local.e8Names.push_back(makeName());
                         } else if (result.e8 == local.maxE8) {
-                            local.e8Names.push_back(std::string(bufs[l], grp[l].len) +
-                                                    "@" + options.team);
+                            local.e8Names.push_back(makeName());
                         }
                         for (int s = 0; s < 9; ++s) {
-                            if (result.scores[s] > local.maxScores[s])
-                                local.maxScores[s] = result.scores[s];
+                            const int value = result.scores[s];
+                            if (value > local.maxScores[s]) {
+                                local.maxScores[s] = value;
+                                local.scoreNames[s].clear();
+                                if (value > 0) local.scoreNames[s].push_back(makeName());
+                            } else if (value == local.maxScores[s] && value > 0) {
+                                local.scoreNames[s].push_back(makeName());
+                            }
                         }
                         bool qualified = result.e8 >= kE8Threshold;
                         if (qualified) {
@@ -683,8 +724,7 @@ void run(const Options& options) {
                             }
                         }
                         if (qualified) {
-                            local.qualifiedNames.push_back(std::string(bufs[l], grp[l].len) +
-                                                           "@" + options.team);
+                            local.qualifiedNames.push_back(makeName());
                             ++local.hits;
                             hitsDone.fetch_add(1, std::memory_order_relaxed);
                         }
@@ -699,10 +739,11 @@ void run(const Options& options) {
                         const double elapsed = std::chrono::duration<double>(
                             std::chrono::steady_clock::now() - started).count();
                         std::lock_guard<std::mutex> lock(logMutex);
+                        const long long speed = static_cast<long long>(done / elapsed);
+                        lastSpeed.store(speed, std::memory_order_relaxed);
                         std::cerr << "进度: " << done << ", 达标: "
                                   << hitsDone.load(std::memory_order_relaxed)
-                                  << ", 速度: " << static_cast<long long>(done / elapsed)
-                                  << " 个/秒\n";
+                                  << ", 速度: " << speed << " 个/秒\n";
                         break;
                     }
                 }
@@ -721,20 +762,36 @@ void run(const Options& options) {
     for (auto& worker : workers) worker.join();
     if (workerError) std::rethrow_exception(workerError);
 
-    // 局部输出：E8_MAX 行、9 行 SCORE_MAX、达标纯名字行
+    // 局部输出：E8_MAX 值行 + 缩进 Name= 行、9 组 SCORE_MAX 同理、达标纯名字行、SPEED 标记行
     {
         std::sort(stats.e8Names.begin(), stats.e8Names.end());
         stats.e8Names.erase(std::unique(stats.e8Names.begin(), stats.e8Names.end()), stats.e8Names.end());
+        for (int s = 0; s < 9; ++s) {
+            std::sort(stats.scoreNames[s].begin(), stats.scoreNames[s].end());
+            stats.scoreNames[s].erase(std::unique(stats.scoreNames[s].begin(),
+                                                  stats.scoreNames[s].end()),
+                                      stats.scoreNames[s].end());
+        }
         std::sort(stats.qualifiedNames.begin(), stats.qualifiedNames.end());
         stats.qualifiedNames.erase(std::unique(stats.qualifiedNames.begin(), stats.qualifiedNames.end()),
                                   stats.qualifiedNames.end());
         output << std::fixed << std::setprecision(2);
-        for (const auto& n : stats.e8Names) output << "E8_MAX=" << stats.maxE8 << '\t' << n << '\n';
+        const double e8 = std::isfinite(stats.maxE8) ? stats.maxE8 : 0.0;
+        output << "E8_MAX=" << e8 << '\n';
+        for (const auto& n : stats.e8Names) output << "    Name=" << n << '\n';
         for (int s = 0; s < 9; ++s) {
             output << "SCORE_MAX[" << kAllScoreLabels[s] << "]="
                    << static_cast<double>(stats.maxScores[s]) << '\n';
+            for (const auto& n : stats.scoreNames[s]) output << "    Name=" << n << '\n';
         }
         for (const auto& n : stats.qualifiedNames) output << n << '\n';
+        // 最后一条进度速度；不足 500 万号无进度行时用总平均速度兜底
+        const double elapsed = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - started).count();
+        long long speed = lastSpeed.load(std::memory_order_relaxed);
+        if (speed <= 0 && elapsed > 0.0)
+            speed = static_cast<long long>(processed.load() / elapsed);
+        output << "SPEED=" << speed << '\n';
     }
     output.close();
     std::cerr << "完成: 共检查 " << processed.load() << " 个，达标 "
