@@ -50,7 +50,7 @@ jobs:
         timeout-minutes: 10
         run: |
           mkdir -p ResultsSieve
-          timeout '${{ inputs.duration }}'s ./name-scan-test \
+          timeout "$(( ${{ inputs.duration }} + 10 ))"s ./name-scan-test \
             --start "${{ matrix.runner }}00000000" \
             --duration '${{ inputs.duration }}' \
             --team HYWZ \
