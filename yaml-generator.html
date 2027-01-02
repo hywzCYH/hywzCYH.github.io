@@ -143,7 +143,7 @@
     <table>
       <tr><th>分组</th><th>字段</th><th>作用 / 默认值</th></tr>
       <tr><td rowspan="3">基础参数</td><td>workflow 名称、源文件名、可执行文件名</td><td>默认 <code>DOA name scan</code> / <code>FiN.cpp</code> / <code>ForiOsNature_fast_3</code>；源文件名与可执行名会写进编译命令。</td></tr>
-      <tr><td>编译命令模板</td><td>默认含 <code>(src)</code>、<code>(exe)</code> 两个占位符，生成时替换为上面的文件名。不要写 <code>-march=native</code>。</td></tr>
+      <tr><td>编译命令模板</td><td>默认含 <code>(src)</code>、<code>(exe)</code> 两个占位符，生成时替换为上面的文件名。默认编译参数为 <code>-O3 -march=native -funroll-loops -std=c++17 -pthread -Wall -Wextra -Wpedantic</code>；<code>-march=native</code> 在 Actions 上由同一台 runner 现场编译并运行，可安全使用（10NR.6 最终优化）。</td></tr>
       <tr><td>team / prefix_mode / prefix_custom / start_default / duration / test_id</td><td>即 workflow_dispatch 的 6 个 inputs 默认值：<code>HYWZ</code> / <code>AtoT</code> / 空 / <code>0</code> / <code>10800</code> / <code>001</code>。test_id 每次运行自己填，必须是三位数字。</td></tr>
       <tr><td rowspan="2">输出 / 命名模板</td><td>输出目录、局部输出文件名模板、artifact 名称模板、最终文件路径模板</td><td>默认 <code>ResultsSieve</code> / <code>(prefix)_(team)_(start).txt</code> / <code>(prefix)_(team)_(start)</code> / <code>ResultsSieve/(team)_(test_id)_final.txt</code>。占位符：<code>(prefix) (team) (start) (test_id)</code>。</td></tr>
       <tr><td>artifact 下载目录名、导出文件名、评分 key 列表、E8 阈值、达标阈值列表、高评分统计阈值列表</td><td>默认 <code>doa-artifacts</code> / <code>workflow-generated.txt</code> / 10 项 <code>SQP,SQD,SPP,SPD,SCQD,SCP,SFZ,SWC,SFS,SPJ</code> / <code>652</code> / <code>5400,6200,8000,8800,4000,4100,4200,4100,4000,4100</code> / <code>6000,6800,8400,9300,4300,4700,4700,4700,4700,4700</code>；三个列表必须等长且一一对应，后两者分别写入 <code>inputs.score_thresholds</code> 与 <code>inputs.high_thresholds</code> 的默认值；E8 阈值写入 <code>inputs.e8_threshold</code>。</td></tr>
@@ -215,7 +215,7 @@ function defaults() {
     wfName: 'DOA name scan',
     srcFile: 'FiN.cpp',
     exeFile: 'ForiOsNature_fast_3',
-    compileCmd: "g++ -O3 -std=c++17 -pthread -Wall -Wextra -Wpedantic '(src)' -o (exe)",
+    compileCmd: "g++ -O3 -march=native -funroll-loops -std=c++17 -pthread -Wall -Wextra -Wpedantic '(src)' -o (exe)",
     team: 'HYWZ',
     prefixMode: 'AtoT',
     prefixCustom: '',
