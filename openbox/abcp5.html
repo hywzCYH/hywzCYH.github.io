@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>ABCP5 网页预测（Openbox Web 扩展）</title>
+<style>
+:root{--bg:#0f172a;--fg:#e5e7eb;--muted:#94a3b8;--panel:#1e293b;--line:#334155;--accent:#38bdf8}
+*{box-sizing:border-box}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;max-width:900px;margin-inline:auto}
+h1{font-size:24px;margin:.1em 0}h2{font-size:17px;margin:0 0 10px}.eyebrow{color:var(--accent);letter-spacing:.12em;font-size:12px;margin:0}.intro,.hint,.status{color:var(--muted);font-size:13px}
+.notice{background:#172554;border:1px solid #1e40af;padding:12px;border-radius:10px;font-size:13px;margin:14px 0;color:#c7d2fe}
+.warn{background:#422006;border:1px solid #a16207;color:#fde68a}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0}
+label{display:block;font-size:13px;color:var(--muted);margin:8px 0 4px}
+textarea,select,input[type=number],input[type=text],input[type=file]{width:100%;background:#0b1220;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:9px;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}@media(max-width:560px){.grid{grid-template-columns:1fr}}
+.full-width{grid-column:1/-1;margin-top:8px}label.check{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--fg);margin:0}label.check input{width:auto;margin-top:3px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 8px}button{border:0;border-radius:8px;padding:10px 16px;background:var(--accent);color:#082f49;font-weight:600;cursor:pointer}button.secondary{background:#334155;color:var(--fg)}button:disabled{opacity:.45;cursor:default}
+.out{background:#0b1220;border:1px solid var(--line);border-radius:8px;padding:12px;min-height:90px;max-height:400px;overflow:auto;white-space:pre-wrap;word-break:break-all;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
+footer{color:var(--muted);font-size:12px;text-align:center;padding:20px 0}code{background:#0b1220;padding:1px 4px;border-radius:4px;font-size:12px}
+</style>
+</head>
+<body>
+<header><p class="eyebrow">OPENBOX WEB · ABCP5</p><h1>ABCP5 网页预测</h1>
+<p class="intro">用 ONNX Runtime Web 1.17.1（本地 <code>./ort117/</code>，无 CDN）在浏览器内跑仓库 <code>abcp/model4.onnx</code>；iOS 25 Safari 可用，单线程 WASM 后端，不依赖 SharedArrayBuffer。</p></header>
+
+<aside class="notice" role="note">
+<strong>已按原版源码固化</strong>（<code>predict_mech.cpp</code> / <code>ABCP55_README.txt</code> / <code>result_process4.cpp</code> + ONNX 图 + <code>scale.txt</code> 逐项核对；<code>ABCP55_manifest.json</code> 确认模型为 <code>illusion_native_v2</code>、<code>model4.onnx</code> sha256 <code>2d11c9c9…</code>，<code>active_model.json</code> 为 <code>abcp55_illusion_v2_2d11c9c99cb7</code>；MIT License，Copyright (c) 2026 abrucestd，全文见 <code>abcp5/LICENSE</code>）：<br>
+<code>scale.txt = [y_scale=407.600311, y_bias=4063.94751, x_mean(130), x_std(130)]</code>，262 个 <strong>float</strong>；<code>InferenceStats::load_from_text</code> 在 <code>|std| &lt; 1e-12</code> 时置 1.0。调用方传 <code>(raw - x_mean) / x_std</code> 的 float 特征，<code>Predictor::predict_batch</code> 返回 <code>out*y_scale + y_bias</code>（float 运算），输出 <code>%.2f &lt;duo&gt;</code>（评分除以 100 为胜率百分数，4500≈45%），再由 <code>result_process4</code> 按分数降序、相同分数按 duo 字典序排序。<code>sieve</code> 作为分数下限过滤，失败保留诊断，不用近似值替代。
+</aside>
+
+<aside class="notice warn" role="note">
+<strong>输入口径（务必读）</strong>：默认「duo 名字模式」与原版 exe 一致，<strong>每行一个二人组</strong> <code>完整名字1+完整名字2</code>，支持可选首行数量与旧 <code>score duo</code> 行、UTF-8 中文名。名字 → 130 维（2×65）特征已按 <code>predict_mech.cpp</code> 的 <code>Name::get_43 / upgrade / build / extract_feature</code> <strong>逐语句复刻并逐号验证</strong>（597 行 × 130 维三模式零差异）。三种互升级模式对应 exe 的 <code>--team-upgrade</code>（默认同队加成）/ <code>--no-team-upgrade</code> / <code>--cross-team-upgrade</code>。取消勾选则走高级模式：每行 130 个原始特征值 [可跟组合名]。<br>
+模型/scale 自动从仓库 <code>../abcp/model4.onnx</code>、<code>../abcp/scale.txt</code> 读取（即你给的 <code>hywzcyh.github.io/abcp/</code>），也可在本页上传覆盖；输入留空时自动读 <code>../abcp/input.txt</code>。
+</aside>
+
+<main>
+<section class="panel"><h2>文件与参数</h2>
+<div class="grid">
+ <div><label for="model">model4.onnx（留空自动读 ../abcp/）</label><input id="model" type="file" accept=".onnx"></div>
+ <div><label for="scale">scale.txt（留空自动读 ../abcp/）</label><input id="scale" type="file" accept=".txt"></div>
+</div>
+<label for="names">预测输入：每行一个 duo（name@team+name@team）；留空自动读 ../abcp/input.txt</label>
+<textarea id="names" rows="7" placeholder="A001 285980000@HYWZ+A001 285980001@HYWZ"></textarea>
+<div class="grid">
+ <div><label for="sieve">sieve（分数下限，整数）</label><input id="sieve" type="number" value="0" step="1"></div>
+ <div><label for="conv">输出换算（exe 机器码已证实）</label><select id="conv">
+   <option value="std_mean">out*407.600311+4063.94751（已证实）</option>
+   <option value="mean_std">out*4063.94751+407.600311（仅对拍用）</option>
+   <option value="raw">原始 out（仅对拍用）</option>
+ </select></div>
+ <div class="full-width"><label class="check"><input id="duoMode" type="checkbox" checked> duo 名字模式（默认，与原版 exe 一致；取消则用 130 个原始特征值行）</label></div>
+ <div><label for="duoModeSel">互升级模式（对应 exe 开关）</label><select id="duoModeSel">
+   <option value="team">team-upgrade（默认，同队加成）</option>
+   <option value="no-team">no-team-upgrade（取消加成）</option>
+   <option value="cross">cross-team-upgrade（含跨队）</option>
+ </select></div>
+</div>
+<div class="actions"><button id="run" type="button">运行预测</button>
+<button id="download" class="secondary" type="button" disabled>下载 result.txt</button>
+<button id="download2" class="secondary" type="button" disabled>下载 result_without_score.txt</button>
+<button id="clear" class="secondary" type="button">清空</button></div>
+<p id="status" class="status" role="status">就绪。</p></section>
+
+<section class="panel"><h2>运行结果（result.txt 格式）</h2><pre id="out" class="out"></pre></section>
+</main>
+<footer>ABCP5 WEB · 本地推理 · 输入不上传</footer>
+<script src="./ort117/ort.min.js"></script>
+<script src="./abcp5/duo_features.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var FEATURES = 130, BATCH = 64;
+  var lastResult = '', lastPlain = '';
+  function status(t) { $('status').textContent = t; }
+  function readFile(input) {
+    return input.files && input.files[0] ? input.files[0].arrayBuffer() : Promise.resolve(null);
+  }
+  async function autoFetch(path) {
+    try { const r = await fetch(path); return r.ok ? await r.arrayBuffer() : null; }
+    catch (e) { return null; }
+  }
+  async function getModel() {
+    const b = await readFile($('model')); if (b) return new Uint8Array(b);
+    for (const p of ['../abcp/model4.onnx', './abcp5/model4.onnx']) {
+      const a = await autoFetch(p); if (a) return new Uint8Array(a);
+    }
+    throw new Error('缺少 model4.onnx：请上传，或放到仓库 abcp/model4.onnx');
+  }
+  async function getScale() {
+    const b = await readFile($('scale')); if (b) return new TextDecoder().decode(b);
+    for (const p of ['../abcp/scale.txt', './abcp5/scale.txt']) {
+      const a = await autoFetch(p); if (a) return new TextDecoder().decode(a);
+    }
+    throw new Error('缺少 scale.txt：请上传，或放到仓库 abcp/scale.txt');
+  }
+  async function getInputLines() {
+    const t = $('names').value;
+    if (t.trim()) return t.split(/\r?\n/u).map(function (s) { return s.trim(); }).filter(Boolean);
+    const a = await autoFetch('../abcp/input.txt');
+    return a ? new TextDecoder().decode(a).split(/\r?\n/u).map(function (s) { return s.trim(); }).filter(Boolean) : [];
+  }
+  function parseScale(txt) {
+    const v = txt.split(/[\s,]+/u).filter(Boolean).map(Number);
+    if (v.length !== 2 + 2 * FEATURES || v.some(function (x) { return !Number.isFinite(x); }))
+      throw new Error('scale.txt 应为 262 个有限数值（y_std, y_mean, x_mean×130, x_std×130），实际 ' + v.length);
+    // 与 exe 的 InferenceStats::load_from_text 一致：|std| < 1e-12 时置 1.0
+    const std = v.slice(2 + FEATURES).map(function (s) { return Math.abs(s) < 1e-12 ? 1.0 : s; });
+    const mean = v.slice(2, 2 + FEATURES);
+    // exe 的 InferenceStats 全为 float，duo 模式按 float 逐步舍入
+    const meanF = Float32Array.from(mean, Math.fround);
+    const stdF = Float32Array.from(std, Math.fround);
+    return { yStd: v[0], yMean: v[1], mean: mean, std: std,
+             yScaleF: Math.fround(v[0]), yBiasF: Math.fround(v[1]),
+             meanF: meanF, stdF: stdF };
+  }
+  function parseLine(line, idx) {
+    const parts = line.split(/[\s,]+/u).filter(Boolean);
+    const raw = [];
+    let i = 0;
+    for (; i < parts.length && raw.length < FEATURES; i++) {
+      const x = Number(parts[i]);
+      if (!Number.isFinite(x)) break;
+      raw.push(x);
+    }
+    if (raw.length !== FEATURES)
+      throw new Error('第 ' + (idx + 1) + ' 行只有 ' + raw.length + ' 个数值，需要 130 个原始特征值。'
+        + '若要用 duo 名字行，请勾选「duo 名字模式」。');
+    const label = parts.slice(i).join(' ').trim() || ('line' + (idx + 1));
+    return { raw: raw, label: label };
+  }
+  function convert(out, duoMode, sc) {
+    const m = $('conv').value;
+    if (m === 'raw') return out;
+    if (duoMode) {
+      // exe: out[i] = pred[i] * stats.y_scale + stats.y_bias（全 float 运算）
+      const a = Math.fround(out * (m === 'mean_std' ? sc.yBiasF : sc.yScaleF));
+      return Math.fround(a + (m === 'mean_std' ? sc.yScaleF : sc.yBiasF));
+    }
+    if (m === 'mean_std') return out * 4063.94751 + 407.600311;
+    return out * 407.600311 + 4063.94751;
+  }
+  function format(v) { return v.toFixed(2); }   // exe: snprintf("%.2f ", score)
+
+  $('run').addEventListener('click', async function () {
+    $('run').disabled = true; $('download').disabled = true; $('download2').disabled = true;
+    status('加载模型与 scale 中…');
+    try {
+      ort.env.wasm.numThreads = 1;                 // iOS Safari 无 COOP/COEP，不用 SharedArrayBuffer
+      ort.env.wasm.proxy = false;
+      ort.env.wasm.wasmPaths = './ort117/';
+      if (ort.env.wasm.simd === undefined) ort.env.wasm.simd = true;
+      const model = await getModel();
+      const sc = parseScale(await getScale());
+      const lines = await getInputLines();
+      if (!lines.length) { $('out').textContent = ''; lastResult = ''; lastPlain = ''; status('输入无有效行，输出为空（与 abcp.rs 一致）'); return; }
+      const duoMode = $('duoMode').checked;
+      const duoSubMode = $('duoModeSel').value;
+      if (duoMode) window.ABCP5_DUO.setOptions({ mode: duoSubMode });
+      const items = [];
+      for (let i = 0; i < lines.length; i++) {
+        if (duoMode) {
+          const d = window.ABCP5_DUO.duoToRaw(lines[i]);
+          if (!d) continue;                       // 首行数量 / 格式不合法行（与 exe 的 skipped 一致）
+          items.push({ raw: d.raw, label: d.label, floatNorm: true });
+        } else items.push(parseLine(lines[i], i));
+      }
+      status('创建推理会话…' + (duoMode ? '（duo 模式 ' + duoSubMode + '）' : ''));
+      const session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] });
+      if (session.inputNames.length !== 1 || session.outputNames.length !== 1)
+        throw new Error('模型输入/输出数量与预期不符');
+      const rows = [];
+      for (let base = 0; base < items.length; base += BATCH) {
+        const chunk = items.slice(base, base + BATCH), n = chunk.length;
+        const data = new Float32Array(n * FEATURES);
+        for (let j = 0; j < n; j++)
+          for (let k = 0; k < FEATURES; k++)
+            data[j * FEATURES + k] = duoMode
+              ? Math.fround(Math.fround(chunk[j].raw[k] - sc.meanF[k]) / sc.stdF[k])
+              : (chunk[j].raw[k] - sc.mean[k]) / sc.std[k];
+        const feeds = {};
+        feeds[session.inputNames[0]] = new ort.Tensor('float32', data, [n, FEATURES]);
+        const res = await session.run(feeds);
+        const t = res[session.outputNames[0]];
+        if (!t || t.data.length < n) throw new Error('输出张量长度不足');
+        for (let j = 0; j < n; j++) rows.push({ score: convert(Number(t.data[j]), duoMode, sc), label: chunk[j].label, order: base + j });
+        status('推理中 ' + Math.min(base + BATCH, items.length) + '/' + items.length);
+      }
+      const sieve = Number($('sieve').value) || 0;
+      // result_process4.cpp: score 降序，相同分数按 duo 字典序；完全相同则保持输入序
+      rows.sort(function (a, b) {
+        if (a.score !== b.score) return b.score - a.score;
+        if (a.label !== b.label) return a.label < b.label ? -1 : 1;
+        return a.order - b.order;
+      });
+      const kept = rows.filter(function (r) { return r.score >= sieve; });
+      lastResult = kept.map(function (r) { return format(r.score) + ' ' + r.label; }).join('\r\n') + (kept.length ? '\r\n' : '');
+      lastPlain = kept.map(function (r) { return r.label; }).join('\r\n') + (kept.length ? '\r\n' : '');
+      $('out').textContent = lastResult || '（sieve 过滤后无结果）';
+      $('download').disabled = !kept.length; $('download2').disabled = !kept.length;
+      status('完成：' + items.length + ' 行输入，' + kept.length + ' 行结果'
+        + (duoMode ? '（duo 模式 ' + duoSubMode + '）' : '（130 维原始特征模式）')
+        + '（y_scale=' + sc.yStd + ', y_bias=' + sc.yMean + '）');
+    } catch (e) {
+      $('out').textContent = 'ABCP5 预测失败，输入已保留，诊断: ' + (e && e.message ? e.message : String(e));
+      status('预测失败');
+    } finally { $('run').disabled = false; }
+  });
+  function dl(text, name) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+    a.download = name; a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    status('已下载 ' + name);
+  }
+  $('download').addEventListener('click', function () { dl(lastResult, 'result.txt'); });
+  $('download2').addEventListener('click', function () { dl(lastPlain, 'result_without_score.txt'); });
+  $('clear').addEventListener('click', function () {
+    $('names').value = ''; $('out').textContent = ''; lastResult = ''; lastPlain = '';
+    $('download').disabled = true; $('download2').disabled = true; status('已清空');
+  });
+})();
+</script>
+</body>
+</html>

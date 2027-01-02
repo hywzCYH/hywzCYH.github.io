@@ -22,8 +22,10 @@
     </header>
 
     <aside class="notice" role="note">
-      DS4 的 ABCP5 阶段需要 Windows 外部程序，当前网页暂不运行该阶段；其余已开放评分使用仓库现有算法。
-      输入和结果不会上传。
+      ABCP5 阶段现由 <a href="./abcp5.html">ABCP5 网页预测</a> 提供：自动读取仓库 <code>abcp/model4.onnx</code> 与
+      <code>abcp/scale.txt</code>，前后处理已按真实模型与 scale 固化；输入需 130 维原始特征行（名字→特征构造在
+      <code>abcp5.exe</code> 内，公开仓库无源码，不会以近似值替代）。
+      <a href="./DataStructure4.html">DS4 算法层复刻页</a> 可独立核对评分口径。输入和结果不会上传。
     </aside>
 
     <nav id="toolTabs" class="tool-tabs" role="tablist" aria-label="Openbox 工具"></nav>
