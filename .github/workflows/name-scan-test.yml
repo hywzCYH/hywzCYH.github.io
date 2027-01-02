@@ -38,7 +38,7 @@ jobs:
         shell: bash
         run: |
           if [ "${{ inputs.source }}" = "original" ]; then
-            git show "HEAD^:FiN.cpp" > FiN.cpp
+            git show "9ddd999:FiN.cpp" > FiN.cpp
           fi
           echo "Benchmark source: ${{ inputs.source }}"
 
