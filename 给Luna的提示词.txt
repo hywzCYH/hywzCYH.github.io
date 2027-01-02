@@ -1,0 +1,45 @@
+任务：把 pbb_front.rs（shenjackyuanjie 的 gist，纯 Rust 8 路交错 [u64;256] 双轮 KSA 前核）
+作为【可选前核】接入 GitHub Actions 的 FiN.cpp 扫描器，只替换 KSA+属性提取+门控热路径，
+不替换评分与输出层。在本 Codespace 内完成全部改造、编译、验证，并给出可提交的文件清单。
+
+仓库文件：
+- FiN.cpp：完整扫描器（--start/--duration/--team/--prefix/--out/--e8-threshold/
+  --score-thresholds/--high-thresholds、steady_clock 时间驱动、4 线程、10 项 1124 维严格浮点评分、
+  E8_MAX/10 组 SCORE_MAX+并列 Name= 行/10 行 SCORE_CNT/TOTAL_EST/纯名字/SPEED 输出）
+- rust-front/：本次新建（Cargo.toml、src/lib.rs、rust-toolchain.toml、include/pbb_front.h）
+- pbb_front.rs：已放在仓库根目录，作为改造起点
+- .github/workflows/fts-namerena.yml：20 分片 + prep 自动适配 timeout + publish 合并
+- yaml-generator.html：离线 YAML 生成器，编译命令模板可编辑
+- NrD/ 下 11 个系数文件（qp0,qd0,pp0,pd0,cqd0,cqd3,cp0,fp0,wc0,fs0,pj0）
+
+硬约束：
+1. 名字编码必须保持 FiN 的 prefix + 一个空格 + 十进制号码；KSA 初始状态用 --team 生成的
+   team 表；双轮 256 步交换序列、buildKeySchedule、collect_name_base 抽取规则逐位不变。
+2. 门控必须是 e8>=e8_threshold（等价 hp+3*sum>=3*e8）；不得用 front.rs 的四平面整数 Q 门
+   或 29 路排序网络口径替换，否则过门集合改变。
+3. 过门候选仍调用 FiN 原有 evaluateLoaded 的严格浮点评分；不修改模型系数、特征顺序、
+   二次项跳过规则、cqd3 与 rawScores[3] 的 max 逻辑、*100 取整口径、10 项阈值语义、
+   --e8-threshold / --score-thresholds / --high-thresholds 的解析。
+4. 保留 steady_clock 时间驱动（每 block 检查一次、当前 block 跑完）、4 线程、atomic 进度、
+   错误传播、局部/最终输出格式、20 个 matrix 分片与 publish 合并、编译零告警。
+5. Rust 侧不得用 -C target-cpu=native；AVX2/BMI2 用 #[target_feature] 局部启用并运行时检测回退；
+   用环境变量 FIN_FRONT=rust|cpp 做同二进制 A/B 开关，默认 cpp（保证与当前结果完全一致）。
+6. workflow 结构与 HTML 生成器表单/预设/说明书需同步，保留 inputs 全部现有项；
+   编译命令模板同时写入 YAML 与生成器默认值。
+7. 缺 Launch 结构体定义时不要猜布局：删除 Launch 数据面依赖，按 tswn_rust_front_scan_hits
+   签名重写等价 cbindgen 头文件；若我已提供 pbb-bench-types.hpp 则按其定义核对。
+
+执行顺序：
+① 读 pbb_front.rs 与 FiN.cpp，列出前核边界与需要改造的函数清单；
+② 建 rust-front crate（staticlib），改造键字生成/team 表/门控，导出 extern "C" 接口；
+③ 改 FiN.cpp：加 extern "C" 声明与 FIN_FRONT 开关，默认路径逐字节不变；
+④ 改 YAML Build scanner 步骤（rustup/dtolnay/rust-toolchain + cargo build + g++ 链接静态库）
+   与 HTML 生成器编译命令模板；
+⑤ 编译零告警验证；
+⑥ 固定 1002 万号双跑逐行 diff（除 SPEED）、逐号 10 项评分与达标集合一致、
+   探针阈值(--score-thresholds 全 1) 命中集合一致、20 分片文件名/artifact/最终合并路径、
+   --duration 5s 完整 block 语义；
+⑦ FIN_FRONT=rust|cpp 交错 5 轮测吞吐，给出百分比；若 ≤ 噪声则回报"不采用"并保持默认 cpp。
+
+交付：改后的全部文件清单与仓库路径、编译命令、6 项验证结果（含数字）、A/B 吞吐结论、
+以及若不采用时的回退说明。不要编造系数、阈值或 Launch 布局；不确定处先向我报告。
