@@ -31,12 +31,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 5
+        with:
+          fetch-depth: 0
 
       - name: Select benchmark source
         shell: bash
         run: |
           if [ "${{ inputs.source }}" = "original" ]; then
-            git show "${GITHUB_SHA}^:FiN.cpp" > FiN.cpp
+            git show "HEAD^:FiN.cpp" > FiN.cpp
           fi
           echo "Benchmark source: ${{ inputs.source }}"
 
