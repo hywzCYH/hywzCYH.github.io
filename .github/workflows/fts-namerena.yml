@@ -1,9 +1,3 @@
-# FiN.cpp v1.0.0：在原 4 评分族之外新增 SPnew-2 的 SCP/SFZ/SWC/SFS/SPJ 五项评分
-# 新增模型文件 NrD/cp0、fp0、wc0、fs0、pj0 随 checkout 落地，Actions 不使用 URL 下载模型
-# 达标口径（在 FiN.cpp 内部，YAML 不传参）：e8>=652 且 9 项评分中至少一项达到对应阈值
-#   阈值顺序(槽位) SQP/SQD/SPP/SCQD/SCP/SFZ/SWC/SFS/SPJ = 5400/6200/8000/4000/4100/4200/4100/4000/4100
-# 合并后固定顺序：TOTAL_EST 行、E8_MAX 值行与 Name= 并列行、9 组 SCORE_MAX 值行与 Name= 并列行、达标纯名字行
-# timeout 全部由 inputs.duration 自动适配：prep 计算 → GNU timeout 秒数 / Scan step / scan job
 name: DOA name scan
 
 on:
@@ -35,6 +29,18 @@ on:
         description: 'Test ID, must be 3 digits'
         required: true
         default: '001'
+      e8_threshold:
+        description: 'E8 threshold (non-negative number, default 652)'
+        required: true
+        default: '652'
+      score_thresholds:
+        description: '10 comma-separated score thresholds (order = score keys)'
+        required: true
+        default: '5400,6200,8000,8800,4000,4100,4200,4100,4000,4100'
+      high_thresholds:
+        description: '10 comma-separated high-score count thresholds (count only)'
+        required: true
+        default: '6000,6800,8400,9300,4300,4700,4700,4700,4700,4700'
 
 permissions:
   contents: write
@@ -168,7 +174,7 @@ jobs:
         timeout-minutes: ${{ fromJSON(needs.prep.outputs.scan_step_min) }}
         run: |
           mkdir -p ResultsSieve
-          timeout ${{ needs.prep.outputs.gnu_seconds }}s ./ForiOsNature_fast_3 --start '${{ matrix.start }}' --duration '${{ inputs.duration }}' --team '${{ inputs.team }}' --prefix '${{ matrix.prefix }}' --out "ResultsSieve/${{ matrix.prefix }}_${{ inputs.team }}_${{ matrix.start }}.txt"
+          timeout ${{ needs.prep.outputs.gnu_seconds }}s ./ForiOsNature_fast_3 --start '${{ matrix.start }}' --duration '${{ inputs.duration }}' --team '${{ inputs.team }}' --prefix '${{ matrix.prefix }}' --e8-threshold '${{ inputs.e8_threshold }}' --score-thresholds '${{ inputs.score_thresholds }}' --high-thresholds '${{ inputs.high_thresholds }}' --out "ResultsSieve/${{ matrix.prefix }}_${{ inputs.team }}_${{ matrix.start }}.txt"
       - uses: actions/upload-artifact@v4
         timeout-minutes: 10
         with:
@@ -197,9 +203,11 @@ jobs:
           import re
           from pathlib import Path
 
-          keys = ["SQP", "SQD", "SPP", "SCQD", "SCP", "SFZ", "SWC", "SFS", "SPJ"]
+          keys = ["SQP", "SQD", "SPP", "SPD", "SCQD", "SCP", "SFZ", "SWC", "SFS", "SPJ"]
+          high = dict(zip(keys, [int(v) for v in "${{ inputs.high_thresholds }}".split(",")]))
           score_max = {k: None for k in keys}
           score_names = {k: set() for k in keys}
+          counts = {k: 0 for k in keys}
           e8_max = None
           e8_names = set()
           names = set()
@@ -223,7 +231,15 @@ jobs:
                           e8_names = set()
                       current = "E8" if value == e8_max else None
                       continue
-                  match = re.match(r"^SCORE_MAX\[(SQP|SQD|SPP|SCQD|SCP|SFZ|SWC|SFS|SPJ)\]=(.+)$", line)
+                  cnt = re.match(r"^SCORE_CNT\[(SQP|SQD|SPP|SPD|SCQD|SCP|SFZ|SWC|SFS|SPJ)>=(\d+)\]=(.+)$", line)
+                  if cnt:
+                      key = cnt.group(1)
+                      if int(cnt.group(2)) != high[key]:
+                          raise ValueError("SCORE_CNT threshold mismatch for " + key)
+                      counts[key] += int(cnt.group(3))
+                      current = None
+                      continue
+                  match = re.match(r"^SCORE_MAX\[(SQP|SQD|SPP|SPD|SCQD|SCP|SFZ|SWC|SFS|SPJ)\]=(.+)$", line)
                   if match:
                       key = match.group(1)
                       value = float(match.group(2))
@@ -257,6 +273,8 @@ jobs:
                   merged.write(f"SCORE_MAX[{key}]={value:.2f}\n")
                   for name in sorted(score_names[key]):
                       merged.write(f"    Name={name}\n")
+              for key in keys:
+                  merged.write(f"SCORE_CNT[{key}>={high[key]}]={counts[key]}\n")
               for name in sorted(names):
                   merged.write(name + "\n")
           print(f"Saved {final_path} with {len(names)} unique names, TOTAL_EST={total_est:.4f}T")
