@@ -60,7 +60,7 @@
 #include <vector>
 
 #ifndef F3_LANES
-#define F3_LANES 7
+#define F3_LANES 6
 #endif
 #ifndef F3_VAL_T
 #define F3_VAL_T 8
