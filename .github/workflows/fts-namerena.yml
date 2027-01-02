@@ -169,7 +169,7 @@ jobs:
         timeout-minutes: 5
       - name: Build scanner
         timeout-minutes: 10
-        run: g++ -O3 -march=native -funroll-loops -std=c++17 -pthread -Wall -Wextra -Wpedantic 'FiN.cpp' -o ForiOsNature_fast_3
+        run: g++ -O3 -std=c++17 -pthread -Wall -Wextra -Wpedantic 'FiN.cpp' -o ForiOsNature_fast_3
       - name: Scan assigned range
         timeout-minutes: ${{ fromJSON(needs.prep.outputs.scan_step_min) }}
         run: |
