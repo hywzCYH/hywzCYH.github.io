@@ -1,7 +1,13 @@
 // FiN.cpp  —  版本 1.0.0
-// 输出风格 v2：E8_MAX 与 9 个 SCORE_MAX 均由「值行 + 4 空格缩进的 Name= 行」组成，
-//   并列最高值的所有名字全部列出；末尾 SPEED= 行供 publish 估算总测号量；
+// 输出风格 v3：E8_MAX 与 10 个 SCORE_MAX 均由「值行 + 4 空格缩进的 Name= 行」组成，
+//   并列最高值的所有名字全部列出；其后 10 行 SCORE_CNT[标签>=高阈值]=个数 为高评分统计；
+//   末尾 SPEED= 行供 publish 估算总测号量；
 //   达标纯名字行仍不带任何 Name= 提示符或系数。默认战队 HYWZ。
+// 本版新增 SPD <- NrD/pd0（10 族），系数取自 asundersquall/pbb-new2 7.1.1 的 MODEL_PD0[1124]，
+//   用 x1(SP1) 特征、无前置门控、不 *100；高评分阈值只做统计计数，不参与达标筛选。
+// 阈值运行时化：--score-thresholds / --high-thresholds 各接 10 个逗号分隔非负整数，
+//   默认值与 kScoreThresholds / kHighThresholds 完全一致；e8>=652 门控与全部计算口径不变。
+// e8 阈值运行时化：--e8-threshold 接非负有限数值，默认 652；同时用于门控提前退出与达标判断。
 // 基于 ForiOsNature_fast_3(1).cpp（fast 版第三轮加速版的时间驱动/参数化改造）继续扩展：
 //   1) 按时间跑（steady_clock 截止）、战队/前缀运行时化、全局 E8 与评分最大值输出；
 //   2) 本版新增 SPnew-2（HtmlTools 评分页 SCoption=4）的 5 项评分：
@@ -71,20 +77,24 @@ constexpr int kModelSize = 1124;
 constexpr long long kBlockSize = 20000;
 constexpr int kThreadCount = 4;
 constexpr double kE8Threshold = 652.0;
-// 9 项达标阈值，按槽位（kModelFiles + kNewModelFiles 顺序）绑定：原有 4 项 + SPnew-2 五项
-constexpr std::array<int, 9> kScoreThresholds{
-    5400, 6200, 8000, 4000, 4100, 4200, 4100, 4000, 4100};
-constexpr std::array<std::string_view, 4> kModelFiles{
-    "NrD/qp0", "NrD/qd0", "NrD/pp0", "NrD/cqd0"};
-// 9 个输出标签，与 kModelFiles / kNewModelFiles 的槽位一一对应：
-//   槽0 Sqp <- NrD/qp0、槽1 Sqd <- NrD/qd0、槽2 Spp <- NrD/pp0、槽3 SCQD <- cqd0+cqd3
-//   槽4 SCP <- cp0、槽5 SFZ(表单占位符 SFP) <- fp0、槽6 SWC <- wc0、
-//   槽7 SFS(表单占位符 SRH) <- fs0、槽8 SPJ <- pj0
+// 10 项达标阈值，按 kAllScoreLabels 槽位绑定：原 5 族(x1) + SPnew-2 五族(x2)
+constexpr std::array<int, 10> kScoreThresholds{
+    5400, 6200, 8000, 8800, 4000, 4100, 4200, 4100, 4000, 4100};
+// 10 项高评分统计阈值（只计数、不参与达标筛选），顺序同 kAllScoreLabels
+constexpr std::array<int, 10> kHighThresholds{
+    6000, 6800, 8400, 9300, 4300, 4700, 4700, 4700, 4700, 4700};
+constexpr std::array<std::string_view, 5> kModelFiles{
+    "NrD/qp0", "NrD/qd0", "NrD/pp0", "NrD/pd0", "NrD/cqd0"};
+// 10 个输出标签，与 kModelFiles / kNewModelFiles 的槽位一一对应：
+//   槽0 SQP <- NrD/qp0、槽1 SQD <- NrD/qd0、槽2 SPP <- NrD/pp0、槽3 SPD <- NrD/pd0、
+//   槽4 SCQD <- cqd0+cqd3
+//   槽5 SCP <- cp0、槽6 SFZ(表单占位符 SFP) <- fp0、槽7 SWC <- wc0、
+//   槽8 SFS(表单占位符 SRH) <- fs0、槽9 SPJ <- pj0
 // 即「s** 标签对应去掉 s 的文件名」（SCQD 对应多个）；顺序取自 HtmlTools main.js
 // soption==3 的 SQP/SQD/SPP/SCQD 与 soption==4 的 SCP/SFZ/SWC/SFS/SPJ 输出串。
 // 注意：kScoreThresholds 按槽位绑定，与网页版 lim[0..4] 顺序一致，不随标签名变化。
-constexpr std::array<std::string_view, 9> kAllScoreLabels{
-    "SQP", "SQD", "SPP", "SCQD", "SCP", "SFZ", "SWC", "SFS", "SPJ"};
+constexpr std::array<std::string_view, 10> kAllScoreLabels{
+    "SQP", "SQD", "SPP", "SPD", "SCQD", "SCP", "SFZ", "SWC", "SFS", "SPJ"};
 // SPnew-2 的 5 个模型文件（顺序与 kAllScoreLabels 后 5 项一一对应）
 constexpr std::array<std::string_view, 5> kNewModelFiles{
     "NrD/cp0", "NrD/fp0", "NrD/wc0", "NrD/fs0", "NrD/pj0"};
@@ -112,17 +122,17 @@ using Features = std::array<double, kFeatureCount>;
 alignas(64) thread_local ValT g_teamBase[kPermutationSize];
 
 struct Models {
-    std::array<Model, 4> scores{};       // 原有 4 评分族：qp0 / qd0 / pp0 / cqd0
+    std::array<Model, 5> scores{};       // x1 语义的 5 族：qp0 / qd0 / pp0 / pd0 / cqd0
     Model cqd3{};                        // SCQD 补充
     std::array<Model, 5> newScores{};    // SPnew-2：cp0 / fp0 / wc0 / fs0 / pj0
-    // 同一特征项 i 的 10 个模型系数连续存放：coefByTerm[i][s]
-    // 通道 0..3 = 原 4 族、4..8 = 新 5 族、9 = cqd3。只改布局，不改系数值、不改累加顺序。
-    std::array<std::array<double, 10>, kModelSize> coefByTerm{};
+    // 同一特征项 i 的 11 个模型系数连续存放：coefByTerm[i][s]
+    // 通道 0..4 = x1 五族、5..9 = x2 五族、10 = cqd3。只改布局，不改系数值、不改累加顺序。
+    std::array<std::array<double, 11>, kModelSize> coefByTerm{};
 };
 
 struct Candidate {
     double e8 = 0.0;
-    std::array<int, 9> scores{};   // 0..3 原有 4 项；4..8 为 SPnew-2 五项
+    std::array<int, 10> scores{};  // 0..4 为 x1 五族(含 SPD)；5..9 为 SPnew-2 五族
 };
 
 struct Name;
@@ -357,9 +367,9 @@ Models loadModels() {
         std::copy(values.begin(), values.end(), models.newScores[i].begin());
     }
     for (size_t k = 0; k < kModelSize; ++k) {
-        for (size_t s = 0; s < 4; ++s) models.coefByTerm[k][s] = models.scores[s][k];
-        for (size_t s = 0; s < 5; ++s) models.coefByTerm[k][4 + s] = models.newScores[s][k];
-        models.coefByTerm[k][9] = models.cqd3[k];
+        for (size_t s = 0; s < 5; ++s) models.coefByTerm[k][s] = models.scores[s][k];
+        for (size_t s = 0; s < 5; ++s) models.coefByTerm[k][5 + s] = models.newScores[s][k];
+        models.coefByTerm[k][10] = models.cqd3[k];
     }
     return models;
 }
@@ -390,7 +400,8 @@ Model buildTerms(const Features& x) {
     return terms;
 }
 
-Candidate evaluateLoaded(Name& name, Name& shadow, const char* fb, const Models& models) {
+Candidate evaluateLoaded(Name& name, Name& shadow, const char* fb, const Models& models,
+                         const double e8Threshold) {
     const int len = name.len;
     const auto props = name.properties();
     const double hp = props[7];
@@ -399,7 +410,7 @@ Candidate evaluateLoaded(Name& name, Name& shadow, const char* fb, const Models&
 
     Candidate candidate;
     candidate.e8 = hp * 0.3333333333333333 + sum;
-    if (hp + 3 * sum < kE8Threshold * 3) return candidate;  // 门控未过：9 项评分均为 0
+    if (hp + 3 * sum < e8Threshold * 3) return candidate;  // 门控未过：10 项评分均为 0
 
     name.extract(kNameBaseSize);
     name.calculateSkills();
@@ -479,7 +490,7 @@ Candidate evaluateLoaded(Name& name, Name& shadow, const char* fb, const Models&
     const Model terms = buildTerms(x);
     const Model termsNew = buildTerms(xn);
 
-    // 单次遍历特征项，交错推进 10 个累加器。
+    // 单次遍历特征项，交错推进 11 个累加器。
     // 每个通道的加法序列仍是 i=0..1123 严格递增，与逐模型点积逐位一致；
     // 未触发的新评分通道不累加（保持「未触发记 0」口径）。
     const bool needCqd3 = x[32] >= 30.0;
@@ -487,32 +498,34 @@ Candidate evaluateLoaded(Name& name, Name& shadow, const char* fb, const Models&
     const bool trigSFZSWC = xn[29] < 36.0;
     const bool trigSFS = xn[31] * 2.0 + xn[32] + 0.01 * xn[31] * xn[19] +
                          0.01 * xn[31] * xn[36] >= 50.0;
-    std::array<double, 10> acc{};
+    std::array<double, 11> acc{};
     for (size_t i = 0; i < kModelSize; ++i) {
         const double t = terms[i];
         const double tn = termsNew[i];
         const auto& c = models.coefByTerm[i];
-        acc[0] += c[0] * t;
-        acc[1] += c[1] * t;
-        acc[2] += c[2] * t;
-        acc[3] += c[3] * t;
-        if (needCqd3) acc[9] += c[9] * t;
-        if (trigSCP) acc[4] += c[4] * tn;
-        if (trigSFZSWC) { acc[5] += c[5] * tn; acc[6] += c[6] * tn; }
-        if (trigSFS) acc[7] += c[7] * tn;
-        acc[8] += c[8] * tn;
+        acc[0] += c[0] * t;   // qp0  (x1)
+        acc[1] += c[1] * t;   // qd0  (x1)
+        acc[2] += c[2] * t;   // pp0  (x1)
+        acc[3] += c[3] * t;   // pd0  (x1) 无前置门控
+        acc[4] += c[4] * t;   // cqd0 (x1)
+        if (needCqd3) acc[10] += c[10] * t;
+        if (trigSCP) acc[5] += c[5] * tn;
+        if (trigSFZSWC) { acc[6] += c[6] * tn; acc[7] += c[7] * tn; }
+        if (trigSFS) acc[8] += c[8] * tn;
+        acc[9] += c[9] * tn;
     }
 
-    const double cqd = std::max(needCqd3 ? acc[9] : 0.0, acc[3]) * 100.0;
+    const double cqd = std::max(needCqd3 ? acc[10] : 0.0, acc[4]) * 100.0;
     candidate.scores[0] = jsRoundToInt32(acc[0]);
     candidate.scores[1] = jsRoundToInt32(acc[1]);
     candidate.scores[2] = jsRoundToInt32(acc[2]);
-    candidate.scores[3] = jsRoundToInt32(cqd);
-    candidate.scores[4] = trigSCP ? jsRoundToInt32(acc[4]) : 0;
-    candidate.scores[5] = trigSFZSWC ? jsRoundToInt32(acc[5]) : 0;
+    candidate.scores[3] = jsRoundToInt32(acc[3] > 0.0 ? acc[3] : 0.0);  // SPD：C() 负夹 0 后 round
+    candidate.scores[4] = jsRoundToInt32(cqd);
+    candidate.scores[5] = trigSCP ? jsRoundToInt32(acc[5]) : 0;
     candidate.scores[6] = trigSFZSWC ? jsRoundToInt32(acc[6]) : 0;
-    candidate.scores[7] = trigSFS ? jsRoundToInt32(acc[7]) : 0;
-    candidate.scores[8] = jsRoundToInt32(acc[8]);
+    candidate.scores[7] = trigSFZSWC ? jsRoundToInt32(acc[7]) : 0;
+    candidate.scores[8] = trigSFS ? jsRoundToInt32(acc[8]) : 0;
+    candidate.scores[9] = jsRoundToInt32(acc[9]);
     return candidate;
 }
 
@@ -527,12 +540,52 @@ long long parseInteger(const std::string_view text, const std::string_view optio
     return value;
 }
 
+// 解析恰好 10 个逗号分隔的非负整数；项目数、空项、非法字符、越界都明确报错
+std::array<int, 10> parseThresholdList(const std::string_view text,
+                                       const std::string_view option) {
+    std::array<int, 10> result{};
+    size_t begin = 0;
+    int count = 0;
+    while (begin <= text.size()) {
+        const size_t comma = text.find(',', begin);
+        const size_t end = (comma == std::string_view::npos) ? text.size() : comma;
+        const std::string_view part = text.substr(begin, end - begin);
+        if (part.empty() || count >= 10)
+            throw std::runtime_error("参数 " + std::string(option) +
+                                    " 必须是恰好 10 个逗号分隔的非负整数");
+        const long long value = parseInteger(part, option);
+        if (value > std::numeric_limits<int>::max())
+            throw std::runtime_error("参数 " + std::string(option) + " 的数值超出整数范围");
+        result[count++] = static_cast<int>(value);
+        if (comma == std::string_view::npos) break;
+        begin = comma + 1;
+    }
+    if (count != 10)
+        throw std::runtime_error("参数 " + std::string(option) +
+                                " 必须是恰好 10 个逗号分隔的非负整数");
+    return result;
+}
+
+// 解析非负有限数值（允许小数）；空串、NaN/Inf、越界都明确报错
+double parseE8Threshold(const std::string_view text, const std::string_view option) {
+    if (text.empty()) throw std::runtime_error("参数 " + std::string(option) + " 不能为空");
+    const std::string value(text);
+    char* next = nullptr;
+    const double parsed = std::strtod(value.c_str(), &next);
+    if (next != value.c_str() + value.size() || !std::isfinite(parsed) || parsed < 0.0)
+        throw std::runtime_error("参数 " + std::string(option) + " 必须是非负有限数值");
+    return parsed;
+}
+
 struct Options {
     long long start = 0;
     long long duration = 3600;
     std::string team{"HYWZ"};
     std::string prefix;
     std::string output;
+    std::array<int, 10> scoreThresholds = kScoreThresholds;
+    std::array<int, 10> highThresholds = kHighThresholds;
+    double e8Threshold = kE8Threshold;
 };
 
 Options parseArguments(const int argc, char** argv) {
@@ -565,6 +618,12 @@ Options parseArguments(const int argc, char** argv) {
             options.output = value;
             if (options.output.empty()) throw std::runtime_error("参数 --out 不能为空");
         }
+        else if (argument == "--score-thresholds")
+            options.scoreThresholds = parseThresholdList(value, argument);
+        else if (argument == "--high-thresholds")
+            options.highThresholds = parseThresholdList(value, argument);
+        else if (argument == "--e8-threshold")
+            options.e8Threshold = parseE8Threshold(value, argument);
         else if (argument == "--end") {
             // 兼容参数：消费但不参与主逻辑（已改为按时间跑）
             std::cerr << "提示: --end 已忽略，扫描改为按 --duration 时间驱动\n";
@@ -580,27 +639,30 @@ Options parseArguments(const int argc, char** argv) {
 struct LocalStats {
     double maxE8 = -std::numeric_limits<double>::infinity();
     std::vector<std::string> e8Names;
-    std::array<int, 9> maxScores{};
-    std::array<std::vector<std::string>, 9> scoreNames;  // 各 key 达到最高分的并列名字
+    std::array<int, 10> maxScores{};
+    std::array<std::vector<std::string>, 10> scoreNames;  // 各 key 达到最高分的并列名字
+    std::array<long long, 10> highCounts{};               // 各族高评分统计个数
     std::vector<std::string> qualifiedNames;
     long long hits = 0;
-    LocalStats() { maxScores.fill(0); }
+    LocalStats() { maxScores.fill(0); highCounts.fill(0); }
 };
 
 struct GlobalStats {
     std::mutex mutex;
     double maxE8 = -std::numeric_limits<double>::infinity();
     std::vector<std::string> e8Names;
-    std::array<int, 9> maxScores{};
-    std::array<std::vector<std::string>, 9> scoreNames;
+    std::array<int, 10> maxScores{};
+    std::array<std::vector<std::string>, 10> scoreNames;
+    std::array<long long, 10> highCounts{};
     std::vector<std::string> qualifiedNames;
     long long totalHits = 0;
-    GlobalStats() { maxScores.fill(0); }
+    GlobalStats() { maxScores.fill(0); highCounts.fill(0); }
 
     // 归并语义与逐号码加锁版完全一致：更高 E8 清空并列名单，相等追加；各评分取最大
     void merge(LocalStats&& local) {
         std::lock_guard<std::mutex> lock(mutex);
         totalHits += local.hits;
+        for (int s = 0; s < 10; ++s) highCounts[s] += local.highCounts[s];
         if (local.maxE8 > maxE8) {
             maxE8 = local.maxE8;
             e8Names = std::move(local.e8Names);
@@ -609,7 +671,7 @@ struct GlobalStats {
                            std::make_move_iterator(local.e8Names.begin()),
                            std::make_move_iterator(local.e8Names.end()));
         }
-        for (int s = 0; s < 9; ++s) {
+        for (int s = 0; s < 10; ++s) {
             if (local.maxScores[s] > maxScores[s]) {
                 maxScores[s] = local.maxScores[s];
                 scoreNames[s] = std::move(local.scoreNames[s]);
@@ -634,6 +696,9 @@ void run(const Options& options) {
     output.exceptions(std::ios::badbit | std::ios::failbit);
 
     GlobalStats stats;
+    const std::array<int, 10>& scoreTh = options.scoreThresholds;
+    const std::array<int, 10>& highTh = options.highThresholds;
+    const double e8Th = options.e8Threshold;
     std::atomic<long long> nextStart{options.start};
     std::atomic<long long> processed{0};
     std::atomic<long long> hitsDone{0};   // 仅供进度日志（达标时才 fetch_add）
@@ -691,7 +756,7 @@ void run(const Options& options) {
                     ksaMulti<kL>(grp);
                     for (int l = 0; l < lane; ++l) {
                         grp[l].finishLoad();
-                        const Candidate result = evaluateLoaded(grp[l], shadow, bufs[l], models);
+                        const Candidate result = evaluateLoaded(grp[l], shadow, bufs[l], models, e8Th);
                         // 名字串只在真正需要记录时才构造（避免每候选一次 string 分配）
                         auto makeName = [&]() {
                             return std::string(bufs[l], grp[l].len) + "@" + options.team;
@@ -703,7 +768,7 @@ void run(const Options& options) {
                         } else if (result.e8 == local.maxE8) {
                             local.e8Names.push_back(makeName());
                         }
-                        for (int s = 0; s < 9; ++s) {
+                        for (int s = 0; s < 10; ++s) {
                             const int value = result.scores[s];
                             if (value > local.maxScores[s]) {
                                 local.maxScores[s] = value;
@@ -712,12 +777,13 @@ void run(const Options& options) {
                             } else if (value == local.maxScores[s] && value > 0) {
                                 local.scoreNames[s].push_back(makeName());
                             }
+                            if (value >= highTh[s]) ++local.highCounts[s];
                         }
-                        bool qualified = result.e8 >= kE8Threshold;
+                        bool qualified = result.e8 >= e8Th;
                         if (qualified) {
                             qualified = false;
-                            for (int s = 0; s < 9; ++s) {
-                                if (result.scores[s] >= kScoreThresholds[s]) {
+                            for (int s = 0; s < 10; ++s) {
+                                if (result.scores[s] >= scoreTh[s]) {
                                     qualified = true;
                                     break;
                                 }
@@ -762,11 +828,11 @@ void run(const Options& options) {
     for (auto& worker : workers) worker.join();
     if (workerError) std::rethrow_exception(workerError);
 
-    // 局部输出：E8_MAX 值行 + 缩进 Name= 行、9 组 SCORE_MAX 同理、达标纯名字行、SPEED 标记行
+    // 局部输出：E8_MAX 值行 + 缩进 Name= 行、10 组 SCORE_MAX 同理、10 行 SCORE_CNT、达标纯名字行、SPEED
     {
         std::sort(stats.e8Names.begin(), stats.e8Names.end());
         stats.e8Names.erase(std::unique(stats.e8Names.begin(), stats.e8Names.end()), stats.e8Names.end());
-        for (int s = 0; s < 9; ++s) {
+        for (int s = 0; s < 10; ++s) {
             std::sort(stats.scoreNames[s].begin(), stats.scoreNames[s].end());
             stats.scoreNames[s].erase(std::unique(stats.scoreNames[s].begin(),
                                                   stats.scoreNames[s].end()),
@@ -779,10 +845,15 @@ void run(const Options& options) {
         const double e8 = std::isfinite(stats.maxE8) ? stats.maxE8 : 0.0;
         output << "E8_MAX=" << e8 << '\n';
         for (const auto& n : stats.e8Names) output << "    Name=" << n << '\n';
-        for (int s = 0; s < 9; ++s) {
+        for (int s = 0; s < 10; ++s) {
             output << "SCORE_MAX[" << kAllScoreLabels[s] << "]="
                    << static_cast<double>(stats.maxScores[s]) << '\n';
             for (const auto& n : stats.scoreNames[s]) output << "    Name=" << n << '\n';
+        }
+        // 高评分统计个数：10 行，publish 累和（不是取最大），不影响达标纯名字
+        for (int s = 0; s < 10; ++s) {
+            output << "SCORE_CNT[" << kAllScoreLabels[s] << ">=" << highTh[s]
+                   << "]=" << stats.highCounts[s] << '\n';
         }
         for (const auto& n : stats.qualifiedNames) output << n << '\n';
         // 最后一条进度速度；不足 500 万号无进度行时用总平均速度兜底
