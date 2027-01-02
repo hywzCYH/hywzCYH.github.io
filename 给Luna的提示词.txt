@@ -1,45 +1,110 @@
-任务：把 pbb_front.rs（shenjackyuanjie 的 gist，纯 Rust 8 路交错 [u64;256] 双轮 KSA 前核）
-作为【可选前核】接入 GitHub Actions 的 FiN.cpp 扫描器，只替换 KSA+属性提取+门控热路径，
-不替换评分与输出层。在本 Codespace 内完成全部改造、编译、验证，并给出可提交的文件清单。
+任务：把 pbb_front.rs（shenjackyuanjie 的 gist，纯 Rust 8 路交错 [u64;256] 双轮 KSA 前核）作为【可选前核】接入 GitHub Actions 的 FiN.cpp 扫描器，只替换 KSA+属性提取+门控热路径，不替换评分与输出层。在本 Codespace 内完成全部改造、编译、验证，并给出可提交的文件清单。
 
-仓库文件：
-- FiN.cpp：完整扫描器（--start/--duration/--team/--prefix/--out/--e8-threshold/
-  --score-thresholds/--high-thresholds、steady_clock 时间驱动、4 线程、10 项 1124 维严格浮点评分、
-  E8_MAX/10 组 SCORE_MAX+并列 Name= 行/10 行 SCORE_CNT/TOTAL_EST/纯名字/SPEED 输出）
-- rust-front/：本次新建（Cargo.toml、src/lib.rs、rust-toolchain.toml、include/pbb_front.h）
-- pbb_front.rs：已放在仓库根目录，作为改造起点
-- .github/workflows/fts-namerena.yml：20 分片 + prep 自动适配 timeout + publish 合并
-- yaml-generator.html：离线 YAML 生成器，编译命令模板可编辑
+────────────────────────────
+一、当前状态与本次目标
+────────────────────────────
+已知问题：Rust 前核逐号分配/构造、没有批量调用；Rust 侧编译停在通用 x86-64 基线，
+cargo release 用默认 lto=false / codegen-units=16 / panic=unwind；而 C++ 侧使用
+-march=native -funroll-loops、FiN.cpp 默认 KSA lane=6，两边编译条件不对等。
+本次目标：先修结构性慢因（改为批量接口），再把两边编译条件拉到对等，然后做
+交错 5 轮 A/B 再决定是否采用。允许最终结论是"不采用"，但必须是在对等条件下
+得出的；不采用时保持现有默认路径与结果完全不变。
+
+────────────────────────────
+二、仓库文件（现状）
+────────────────────────────
+- FiN.cpp：完整扫描器（--start/--duration/--team/--prefix/--out/
+  --e8-threshold/--score-thresholds/--high-thresholds、steady_clock 时间驱动、
+  4 线程、10 项 1124 维严格浮点评分、E8_MAX/10 组 SCORE_MAX+并列 Name= 行/
+  10 行 SCORE_CNT/TOTAL_EST/纯名字/SPEED 输出）。
+  当前为 #define F3_LANES 6，编译参数含 -O3 -march=native -funroll-loops，
+  不要退回 lane=7 或去掉这两个参数。
+- pbb_front.rs：已放在仓库根目录，作为改造起点。
+- rust-front/：本次新建或改造（Cargo.toml、src/lib.rs、rust-toolchain.toml、
+  include/pbb_front.h）——crate-type = ["staticlib"]
+- .github/workflows/fts-namerena.yml：20 个 matrix 分片 + prep 自动适配 timeout
+  + publish 合并；Build scanner 步骤 timeout-minutes: 10 保持不变；
+  Scan 步骤的 run 块不许动。
+- yaml-generator.html：离线 YAML 生成器，编译命令模板可编辑，保留 inputs 全部
+  现有项与表单/预设/说明书结构。
 - NrD/ 下 11 个系数文件（qp0,qd0,pp0,pd0,cqd0,cqd3,cp0,fp0,wc0,fs0,pj0）
 
-硬约束：
-1. 名字编码必须保持 FiN 的 prefix + 一个空格 + 十进制号码；KSA 初始状态用 --team 生成的
-   team 表；双轮 256 步交换序列、buildKeySchedule、collect_name_base 抽取规则逐位不变。
-2. 门控必须是 e8>=e8_threshold（等价 hp+3*sum>=3*e8）；不得用 front.rs 的四平面整数 Q 门
-   或 29 路排序网络口径替换，否则过门集合改变。
-3. 过门候选仍调用 FiN 原有 evaluateLoaded 的严格浮点评分；不修改模型系数、特征顺序、
-   二次项跳过规则、cqd3 与 rawScores[3] 的 max 逻辑、*100 取整口径、10 项阈值语义、
-   --e8-threshold / --score-thresholds / --high-thresholds 的解析。
-4. 保留 steady_clock 时间驱动（每 block 检查一次、当前 block 跑完）、4 线程、atomic 进度、
-   错误传播、局部/最终输出格式、20 个 matrix 分片与 publish 合并、编译零告警。
-5. Rust 侧不得用 -C target-cpu=native；AVX2/BMI2 用 #[target_feature] 局部启用并运行时检测回退；
-   用环境变量 FIN_FRONT=rust|cpp 做同二进制 A/B 开关，默认 cpp（保证与当前结果完全一致）。
-6. workflow 结构与 HTML 生成器表单/预设/说明书需同步，保留 inputs 全部现有项；
-   编译命令模板同时写入 YAML 与生成器默认值。
-7. 缺 Launch 结构体定义时不要猜布局：删除 Launch 数据面依赖，按 tswn_rust_front_scan_hits
-   签名重写等价 cbindgen 头文件；若我已提供 pbb-bench-types.hpp 则按其定义核对。
+────────────────────────────
+三、硬约束（一条都不能破）
+────────────────────────────
+1. 名字编码必须保持 FiN 的 prefix + 一个空格 + 十进制号码；KSA 初始状态用
+   --team 生成的 team 表；双轮 256 步交换序列、buildKeySchedule、
+   collect_name_base 抽取规则逐位不变。不得用 pbb_front.rs 的五字 UTF-8
+   交错键字。
+2. 门控必须是 e8>=e8_threshold（等价 hp+3*sum>=3*e8）；不得用 pbb_front.rs
+   的四平面整数 Q 门或 29 路排序网络口径替换，否则过门集合改变。
+3. 过门候选仍调用 FiN 原有 evaluateLoaded 的严格浮点评分；不修改模型系数、
+   特征顺序、二次项跳过规则、cqd3 与 rawScores[3] 的 max 逻辑、*100 取整口径、
+   10 项阈值语义、三个阈值 CLI 参数的解析与默认值。
+4. 保留 steady_clock 时间驱动（每 block 检查一次、当前 block 跑完）、4 线程、
+   atomic 进度、错误传播、局部/最终输出格式、20 个 matrix 分片与 publish 合并、
+   编译零告警。批量接口改造不得改变 block 边界语义。
+5. Rust 侧允许 -C target-cpu=native：每个 matrix job 都在自己那台 runner 上编译
+   并立即在同机运行，与 g++ 的 -march=native 同理，不会把绑死指令集的二进制传到
+   别的机器。但不得写死 runner 不保证存在的特性（如
+   -C target-feature=+avx512f）；AVX2/BMI2 仍用 #[target_feature] 局部启用并做
+   运行时检测回退。cargo release 必须拉满：fat LTO、codegen-units=1、
+   panic=abort。
+6. 用环境变量 FIN_FRONT=rust|cpp 做同二进制 A/B 开关，默认 cpp（保证与当前结果
+   完全一致）。不采用时不得删除开关或改动默认路径，也不给仓库引入额外运行时负担。
+7. workflow 结构与 HTML 生成器表单/预设/说明书需同步，保留 inputs 全部现有项；
+   编译命令模板同时写入 YAML 与生成器默认值，且生成器默认输出与交付 YAML 的
+   Build scanner 步骤逐字节一致、默认表单校验 0 错误。
+   不需要任何 GitHub 扩展 / marketplace 服务 / 外部保活；只用 ubuntu-latest
+   预装的 Rust 工具链与 g++。如需 cbindgen 可 cargo install 作为构建期工具，
+   但优先手写 extern "C" 声明，不得引入运行时依赖。
+8. 缺 Launch 结构体定义时不要猜布局：删除 Launch 数据面依赖，按
+   tswn_rust_front_scan_hits 签名重写等价 cbindgen 头文件；若已提供
+   pbb-bench-types.hpp 则按其定义核对。不要编造系数、阈值或 Launch 布局；
+   不确定处先向我报告。
 
-执行顺序：
-① 读 pbb_front.rs 与 FiN.cpp，列出前核边界与需要改造的函数清单；
-② 建 rust-front crate（staticlib），改造键字生成/team 表/门控，导出 extern "C" 接口；
-③ 改 FiN.cpp：加 extern "C" 声明与 FIN_FRONT 开关，默认路径逐字节不变；
-④ 改 YAML Build scanner 步骤（rustup/dtolnay/rust-toolchain + cargo build + g++ 链接静态库）
-   与 HTML 生成器编译命令模板；
-⑤ 编译零告警验证；
-⑥ 固定 1002 万号双跑逐行 diff（除 SPEED）、逐号 10 项评分与达标集合一致、
-   探针阈值(--score-thresholds 全 1) 命中集合一致、20 分片文件名/artifact/最终合并路径、
-   --duration 5s 完整 block 语义；
-⑦ FIN_FRONT=rust|cpp 交错 5 轮测吞吐，给出百分比；若 ≤ 噪声则回报"不采用"并保持默认 cpp。
+────────────────────────────
+四、编译命令（对等口径，写进 YAML 与生成器默认值）
+────────────────────────────
+生成器 compileCmd 仍须含 (src) 与 (exe) 占位符，单行 && 串联即可，
+不需要把 generateYaml 改成多行 run 块：
+  rustup target add x86_64-unknown-linux-gnu && RUSTFLAGS="-C target-cpu=native" CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_PANIC=abort cargo build --release --manifest-path rust-front/Cargo.toml && g++ -O3 -flto -march=native -funroll-loops -std=c++17 -pthread -Wall -Wextra -Wpedantic '(src)' rust-front/target/release/libpbb_front.a -ldl -lpthread -lm -o (exe)
+生成后 (src)=FiN.cpp、(exe)=ForiOsNature_fast_3，与交付 YAML 的
+Build scanner 步骤 run 行完全一致。
+说明：g++ 的 -flto 是本次一并补上的零风险增强；两个开关共用同一条 g++ 命令，
+不影响 A/B 对等性。若 -flto 与 Rust 静态库链接出现告警或失败，去掉 -flto
+并在交付里说明，其余参数不动。不要写 PGO（需要训练跑、会改动 workflow 的
+step 结构，与上面"Scan 步骤 run 块不许动"冲突）；也不要尝试 C++/Rust
+跨语言 LTO（g++ 与 rustc 的 LLVM bitcode 不兼容）。
 
-交付：改后的全部文件清单与仓库路径、编译命令、6 项验证结果（含数字）、A/B 吞吐结论、
-以及若不采用时的回退说明。不要编造系数、阈值或 Launch 布局；不确定处先向我报告。
+────────────────────────────
+五、执行顺序
+────────────────────────────
+① 读 pbb_front.rs 与 FiN.cpp，列出前核边界，并明确指出"逐号分配/构造"发生在
+   哪几个函数、block 大小是多少。
+② 建/改 rust-front crate（staticlib）：导出【批量】 extern "C" 接口——
+   一次调用处理一整个 block 的连续候选号，返回过门候选列表，不在每个号上
+   做堆分配或构造对象；接口签名自行设计但头文件与 C++ 声明必须完全一致。
+   改造键字生成/team 表/门控，保持上面 1、2 两条逐位不变。
+③ 改 FiN.cpp：加 extern "C" 声明与 FIN_FRONT 开关，cpp 默认路径逐字节不变；
+   rust 路径改为批量调用前核，命中后接回 evaluateLoaded。
+④ 按第四节改 YAML 的 Build scanner 步骤与 HTML 生成器编译命令模板/说明书。
+⑤ 编译零告警验证（g++ 与 cargo 两侧都要看告警）。
+⑥ 等价验证，全部给数字：
+   - 固定 1002 万号双跑逐行 diff（除 SPEED= 行）
+   - 逐号 10 项评分与达标纯名字集合一致
+   - 探针阈值（--score-thresholds 全 1）命中集合一致
+   - 20 分片文件名 / artifact 名 / 最终合并路径回归
+   - --duration 5s 完整 block 语义、无半块丢弃
+   - 生成器默认输出与交付 YAML 逐字节一致、默认表单校验 0 错误
+   - FIN_FRONT=cpp 与改动前基线输出逐行一致
+⑦ FIN_FRONT=rust|cpp 交错 5 轮测吞吐，给出百分比与每秒号数。
+   若 ≤ 噪声或更慢，回报"不采用"并保持默认 cpp；若明显更快，再给出采用
+   所需的完整提交清单。
+
+────────────────────────────
+六、交付
+────────────────────────────
+改后的全部文件清单与仓库路径、实际使用的编译命令、六项验证结果（含数字）、
+A/B 吞吐结论、以及若不采用时的回退说明。
+不要提交代码到仓库；只在本 Codespace 内完成并汇报。
