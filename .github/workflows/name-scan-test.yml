@@ -1,0 +1,103 @@
+name: name scan test
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: 'Code to benchmark'
+        required: true
+        default: original
+        type: choice
+        options:
+          - original
+          - current
+      duration:
+        description: 'Scan duration in seconds'
+        required: true
+        default: '300'
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+
+      - name: Select benchmark source
+        shell: bash
+        run: |
+          if [ "${{ inputs.source }}" = "original" ]; then
+            git show "${GITHUB_SHA}^:FiN.cpp" > FiN.cpp
+          fi
+          echo "Benchmark source: ${{ inputs.source }}"
+
+      - name: Build scanner
+        timeout-minutes: 10
+        run: g++ -O3 -march=native -funroll-loops -std=c++17 -pthread 'FiN.cpp' -o name-scan-test
+
+      - name: Run 300-second scan
+        timeout-minutes: 10
+        run: |
+          mkdir -p ResultsSieve
+          timeout '${{ inputs.duration }}'s ./name-scan-test \
+            --start "${{ matrix.runner }}00000000" \
+            --duration '${{ inputs.duration }}' \
+            --team HYWZ \
+            --prefix "TEST${{ matrix.runner }}" \
+            --e8-threshold 652 \
+            --score-thresholds '5400,6200,8000,8800,4000,4100,4200,4100,4000,4100' \
+            --high-thresholds '6000,6800,8400,9300,4300,4700,4700,4700,4700,4700' \
+            --out "ResultsSieve/${{ inputs.source }}_${{ matrix.runner }}.txt"
+
+      - uses: actions/upload-artifact@v4
+        timeout-minutes: 5
+        with:
+          name: name-scan-test-${{ inputs.source }}-${{ matrix.runner }}
+          path: ResultsSieve/${{ inputs.source }}_${{ matrix.runner }}.txt
+          if-no-files-found: error
+
+  summarize:
+    needs: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        timeout-minutes: 5
+        with:
+          pattern: name-scan-test-${{ inputs.source }}-*
+          path: benchmark-results
+
+      - name: Summarize aggregate speed
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          speeds = []
+          for path in sorted(Path("benchmark-results").rglob("*")):
+              if not path.is_file():
+                  continue
+              for line in path.read_text(encoding="utf-8").splitlines():
+                  if line.startswith("SPEED="):
+                      speeds.append(float(line.split("=", 1)[1]))
+
+          if len(speeds) != 20:
+              raise SystemExit(f"Expected 20 SPEED values, found {len(speeds)}")
+
+          total = sum(speeds)
+          average = total / len(speeds)
+          print(f"source=${{ inputs.source }}")
+          print(f"runner_count={len(speeds)}")
+          print(f"aggregate_speed={total:.0f}")
+          print(f"average_speed={average:.0f}")
+          print("speeds=" + ",".join(f"{v:.0f}" for v in speeds))
+          print(f"::notice title=Name scan benchmark::{len(speeds)} runners, source=${{ inputs.source }}, aggregate={total:.0f} names/s")
+          PY

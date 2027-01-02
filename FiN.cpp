@@ -35,7 +35,7 @@
 //      消除每候选的迭代器/函数调用开销；lo[3..6] 之和与原版逐位一致。
 //   以上均不改变 KSA 交换序列、抽取规则、特征构造、模型系数、取整与阈值口径。
 //
-// 编译: g++ -O3 -std=c++17 -pthread -Wall -Wextra -Wpedantic 'FiN.cpp' -o ForiOsNature_fast_3
+// 编译: g++ -O3 -march=native -funroll-loops -std=c++17 -pthread -Wall -Wextra -Wpedantic 'FiN.cpp' -o ForiOsNature_fast_3
 // 可调: -DF3_LANES=6..8  -DF3_VAL_T=8|16|32
 #include <algorithm>
 #include <array>
@@ -60,7 +60,7 @@
 #include <vector>
 
 #ifndef F3_LANES
-#define F3_LANES 7
+#define F3_LANES 6
 #endif
 #ifndef F3_VAL_T
 #define F3_VAL_T 8
